@@ -1,3 +1,4 @@
+import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
@@ -294,7 +295,8 @@ def test_sync_pull_incremental(client, auth_fixture, db_session):
     assert len(data1["products"]) == 0
     cursor1 = data1["next_cursor"]
 
-    # 2. Ajout d'une catégorie et d'un produit
+    # 2. Ajout d'une catégorie et d'un produit (attente 1s pour dépasser la précision seconde SQLite)
+    time.sleep(1.1)
     cat = Category(id=uuid4(), merchant_id=merchant.id, name="Épicerie", status=RecordStatus.ACTIVE)
     prod = Product(
         id=uuid4(),
@@ -311,8 +313,9 @@ def test_sync_pull_incremental(client, auth_fixture, db_session):
 
     # 3. Pull incrémental avec le curseur
     res2 = client.get(
-        f"/api/v1/merchants/{merchant.id}/sync/pull?cursor={cursor1}",
+        f"/api/v1/merchants/{merchant.id}/sync/pull",
         headers=headers,
+        params={"cursor": cursor1},
     )
     assert res2.status_code == 200
     data2 = res2.json()

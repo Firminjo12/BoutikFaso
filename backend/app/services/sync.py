@@ -751,8 +751,16 @@ def process_sync_pull(
     now = datetime.now(UTC)
     cursor_dt: datetime | None = None
     if cursor and cursor.strip():
+        raw_cursor = cursor.strip()
+        # En query param HTTP, le '+' de timezone '+00:00' peut arriver sous forme d'espace
+        if " " in raw_cursor and "+" not in raw_cursor:
+            raw_cursor = raw_cursor.replace(" ", "+")
+        if raw_cursor.endswith("Z"):
+            raw_cursor = raw_cursor[:-1] + "+00:00"
         try:
-            cursor_dt = datetime.fromisoformat(cursor.strip())
+            cursor_dt = datetime.fromisoformat(raw_cursor)
+            if cursor_dt.tzinfo is None:
+                cursor_dt = cursor_dt.replace(tzinfo=UTC)
         except ValueError:
             raise HTTPException(status_code=422, detail="Curseur de synchronisation invalide (format ISO 8601 attendu).")
 
