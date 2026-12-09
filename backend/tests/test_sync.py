@@ -66,7 +66,11 @@ def test_sync_push_sale_and_idempotency(client, auth_fixture, db_session):
         quantity=Decimal("20.0"),
         note="Approvisionnement initial",
     )
-    db_session.add_all([category, product, initial_stock])
+    db_session.add(category)
+    db_session.flush()
+    db_session.add(product)
+    db_session.flush()
+    db_session.add(initial_stock)
     db_session.commit()
 
     op_id = uuid4()
@@ -198,7 +202,9 @@ def test_sync_push_credit_repayment_and_conflict(client, auth_fixture, db_sessio
         amount=5000,
         note="Crédit initial",
     )
-    db_session.add_all([client_record, initial_debt])
+    db_session.add(client_record)
+    db_session.flush()
+    db_session.add(initial_debt)
     db_session.commit()
 
     # Remboursement valide de 3000 FCFA
@@ -283,6 +289,54 @@ def test_sync_push_optimistic_conflict_on_client_update(client, auth_fixture, db
     assert res.json()["results"][0]["status"] == "conflict"
 
 
+def test_sync_push_product_create_with_initial_stock(client, auth_fixture, db_session):
+    """Le mouvement de stock initial ne doit pas précéder l'insertion du produit."""
+    headers = auth_fixture["headers"]
+    merchant = auth_fixture["merchant"]
+    category = Category(
+        id=uuid4(),
+        merchant_id=merchant.id,
+        name="Hygiène",
+        status=RecordStatus.ACTIVE,
+    )
+    db_session.add(category)
+    db_session.commit()
+
+    product_id = uuid4()
+    payload = {
+        "device_id": "caisse-sync-produit-1",
+        "operations": [
+            {
+                "operation_id": str(product_id),
+                "idempotency_key": "sync-product-create-001",
+                "operation_type": "product.create",
+                "payload": {
+                    "name": "Savon hors ligne",
+                    "sale_price": 500,
+                    "purchase_price": 300,
+                    "initial_quantity": 4,
+                    "category_id": str(category.id),
+                },
+            }
+        ],
+    }
+    res = client.post(
+        f"/api/v1/merchants/{merchant.id}/sync/push", headers=headers, json=payload
+    )
+    assert res.status_code == 200
+    assert res.json()["applied_count"] == 1
+
+    product = db_session.get(Product, product_id)
+    assert product is not None
+    movements = (
+        db_session.query(StockMovement)
+        .filter(StockMovement.product_id == product_id)
+        .all()
+    )
+    assert len(movements) == 1
+    assert movements[0].quantity == Decimal("4.0")
+
+
 def test_sync_pull_incremental(client, auth_fixture, db_session):
     headers = auth_fixture["headers"]
     merchant = auth_fixture["merchant"]
@@ -308,7 +362,9 @@ def test_sync_pull_incremental(client, auth_fixture, db_session):
         stock_alert_threshold=Decimal("2.0"),
         status=RecordStatus.ACTIVE,
     )
-    db_session.add_all([cat, prod])
+    db_session.add(cat)
+    db_session.flush()
+    db_session.add(prod)
     db_session.commit()
 
     # 3. Pull incrémental avec le curseur

@@ -1,0 +1,10 @@
+[Unit]
+Description=Surveillance périodique de l'API Boutik Faso
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+Unit=boutik-faso-health.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,6 @@
+[Unit]
+Description=Signalement local d'une vérification Boutik Faso en échec
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/logger -p daemon.crit -t boutik-faso "Vérification en échec; consulter journald et X-Request-ID."

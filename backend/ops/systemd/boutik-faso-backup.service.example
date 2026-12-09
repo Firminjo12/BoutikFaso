@@ -7,3 +7,4 @@ Type=oneshot
 User=REMPLACER_PAR_UTILISATEUR_SERVICE
 WorkingDirectory=/opt/boutik-faso/backend
 ExecStart=/opt/boutik-faso/backend/scripts/backup_postgres.sh
+OnFailure=boutik-faso-alert.service

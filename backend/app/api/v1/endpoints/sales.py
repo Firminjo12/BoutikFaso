@@ -221,6 +221,9 @@ def create_sale(
         idempotency_key=idempotency_key,
     )
     db.add(sale)
+    # Les lignes, mouvements de stock et écritures de crédit référencent la vente :
+    # elle doit exister avant leur insertion pour respecter les clés étrangères.
+    db.flush()
     for product, quantity, line_total in line_values:
         db.add(SaleLine(
             merchant_id=merchant_id,

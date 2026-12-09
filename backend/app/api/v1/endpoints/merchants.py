@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import AuthContext, get_current_context
 from app.db.session import get_db
-from app.models import Merchant, MerchantMembership, MembershipRole
+from app.models import Category, Merchant, MerchantMembership, MembershipRole
 from app.schemas.auth import MerchantCreate, MerchantRead, TokenResponse
 from app.services.audit import record_audit
 from app.services.tokens import issue_session_tokens
@@ -33,6 +33,10 @@ def create_merchant(
     )
     db.add(merchant)
     db.flush()
+    db.add_all(
+        Category(merchant_id=merchant.id, name=name)
+        for name in ("Vivres", "Hygiène", "Boissons")
+    )
     membership = MerchantMembership(
         user_id=context.user.id,
         merchant_id=merchant.id,

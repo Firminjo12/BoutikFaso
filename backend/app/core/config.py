@@ -12,9 +12,13 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    app_env: str = "development"
+    app_env: str = Field(
+        default="development",
+        pattern="^(development|testing|preproduction|production)$",
+    )
     app_name: str = "Boutik Faso API"
     api_v1_prefix: str = "/api/v1"
+    cors_origins: list[str] = Field(default_factory=list)
     database_url: str | None = None
     db_host: str | None = None
     db_port: int = Field(default=5432, ge=1, le=65535)
@@ -47,11 +51,13 @@ class Settings(BaseSettings):
                 database=self.db_name,
             ).render_as_string(hide_password=False)
 
-        if (
-            self.app_env == "production"
-            and self.jwt_secret_key.get_secret_value().startswith("local-only-")
-        ):
-            raise ValueError("Un secret JWT de production doit être configuré.")
+        if self.app_env in {"preproduction", "production"}:
+            secret = self.jwt_secret_key.get_secret_value()
+            if secret.startswith(("local-only-", "replace-")) or len(secret) < 32:
+                raise ValueError(
+                    "Un JWT_SECRET_KEY aléatoire d’au moins 32 caractères est obligatoire "
+                    "en préproduction et en production."
+                )
         return self
 
 

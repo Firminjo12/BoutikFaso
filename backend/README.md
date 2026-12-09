@@ -18,28 +18,26 @@ de catalogue, de stock, de ventes, de clients, de crédits, de dépenses, de rap
 ```sh
 cd backend
 cp .env.example .env
-# Pour Docker, DATABASE_URL doit pointer vers une adresse accessible depuis le conteneur.
+# Remplacez POSTGRES_PASSWORD et JWT_SECRET_KEY avant de démarrer.
 docker compose up --build
 ```
 
-L’API écoute sur `http://127.0.0.1:8000`. Sa documentation interactive est disponible sur `http://127.0.0.1:8000/docs`.
+Compose démarre PostgreSQL 16 avec un volume persistant, charge `sql/schema.sql` à la première création de la base, applique les migrations Alembic puis démarre l’API. L’API écoute sur `http://127.0.0.1:8000`. Sa documentation interactive est disponible sur `http://127.0.0.1:8000/docs`.
 
 - `GET /api/v1/health/live` confirme que le processus API répond.
 - `GET /api/v1/health/ready` vérifie aussi la connexion à PostgreSQL.
 
 Les secrets présents dans `.env.example` sont réservés au développement local. Remplacer toutes les valeurs avant tout déploiement.
-Compose ne contient aucun service PostgreSQL et ne crée aucun volume de base de données.
-La configuration accepte soit `DATABASE_URL`, soit `DB_HOST`, `DB_PORT`, `DB_NAME`,
-`DB_USER` et `DB_PASSWORD` dans `.env`.
+Le schéma SQL n’est chargé automatiquement que lorsque le volume PostgreSQL est créé pour la première fois. Les démarrages suivants conservent les données. `DATABASE_URL` dans `.env` sert au lancement Python local; `COMPOSE_DATABASE_URL` permet de remplacer l’URL construite pour le conteneur API.
 
 ## Comptes et boutiques
 
-- `POST /api/v1/auth/register` crée le compte et sa première boutique (mot de passe d’au moins 12 caractères).
+- `POST /api/v1/auth/register` crée le compte utilisateur (mot de passe d’au moins 6 caractères). La boutique est créée séparément avec `POST /api/v1/merchants`, puis sélectionnée avec `POST /api/v1/merchants/{id}/switch`.
 - `POST /api/v1/auth/login` accepte les champs OAuth2 `username` (e-mail ou téléphone) et `password` en formulaire.
 - `POST /api/v1/auth/refresh` renouvelle et fait tourner les jetons.
 - `POST /api/v1/auth/logout` révoque la session courante.
 - `GET /api/v1/me` et `GET /api/v1/me/merchants` retournent le compte et ses boutiques accessibles.
-- `POST /api/v1/merchants` crée une boutique supplémentaire pour le compte connecté.
+- `POST /api/v1/merchants` crée une boutique pour le compte connecté.
 - `POST /api/v1/merchants/{id}/switch` sélectionne une boutique et renvoie une nouvelle paire de jetons.
 
 Les routes protégées attendent `Authorization: Bearer <access_token>`. Les jetons d’accès
@@ -158,18 +156,58 @@ exécutée par l’initialisation du backend.
 
 ## Sauvegarde PostgreSQL
 
-Le script `scripts/backup_postgres.sh` crée un fichier `pg_dump` protégé par les
-permissions du compte local (mode `0600`) dans `backend/backups/`. Il lit les paramètres
-`DB_*` de `.env` et ne modifie pas la base. Il peut être planifié par cron après avoir
-vérifié manuellement qu’une sauvegarde peut être restaurée.
+Le script `scripts/backup_postgres.sh` crée un fichier `pg_dump` protégé (mode `0600`)
+dans `backend/backups/`. Il accepte `DATABASE_URL` ou les paramètres `DB_*` de `.env`;
+il ne modifie pas la base. Conserver les dumps chiffrés hors du VPS selon la politique
+de sauvegarde de l'exploitant.
 
 ```sh
 ./scripts/backup_postgres.sh
 ```
 
 Des exemples de service et minuteur systemd quotidien sont dans `ops/systemd/`. Avant
-de les installer sur un VPS, remplacer le chemin et l’utilisateur dans le service,
-puis vérifier la restauration d’une sauvegarde.
+installation, remplacer le chemin et l’utilisateur. Le minuteur de santé vérifie
+`/health/ready` chaque minute et signale l'échec dans journald. Ces fichiers sont des
+modèles à installer/configurer par l'exploitant, pas un déploiement automatique.
+
+### Préproduction, restauration et exploitation (Étape 6)
+
+Le runbook complet est dans [`ops/RELEASE.md`](ops/RELEASE.md). Les contrôles
+automatisables se lancent avec `scripts/release_check.sh`.
+
+1. Provisionner séparément PostgreSQL de préproduction et production (comptes à privilèges
+minimaux, TLS, sauvegardes activées). Aucun script de ce dépôt ne crée de base.
+2. Copier `.env.preproduction.example` vers `.env` sur l'environnement de préproduction,
+   remplacer toutes les valeurs `replace-*`, `USER`, `PASSWORD` et `DB_HOST`, générer un
+   JWT aléatoire d'au moins 32 caractères et limiter l'accès réseau. Les docs API sont
+   désactivées en préproduction/production.
+3. Valider sur un compte pilote : isolation entre boutiques, permissions par rôle, vente,
+   vente à crédit, remboursement partiel, stock insuffisant, reprise d'une vente et d'un
+   remboursement avec la même clé d'idempotence, puis reprise de synchronisation après
+   coupure réseau. `pytest -q` couvre les scénarios automatisables et
+   `scripts/release_smoke.py --base-url ...` rejoue le parcours HTTP complet, dont la
+   synchronisation hors ligne, sur une API démarrée.
+4. Tester les migrations uniquement sur une base jetable déjà créée et vide :
+   `MIGRATION_TEST_DATABASE_URL=... MIGRATION_TEST_LOAD_SCHEMA=yes CONFIRM_DISPOSABLE_MIGRATION_DB=yes scripts/verify_migrations.sh`.
+   Le script charge `sql/schema.sql`, retire `audit_logs` pour simuler une base d’avant
+   l’étape 1, applique `upgrade head` puis `alembic check`. Ne jamais viser la base de
+   production avec cette commande.
+5. Créer une sauvegarde avec `scripts/backup_postgres.sh`. Pour tester le dump, provisionner
+   manuellement une autre base jetable vide, distincte de la source, puis lancer
+   `BACKUP_FILE=... BACKUP_VERIFY_HOST=... BACKUP_VERIFY_DB=... BACKUP_VERIFY_USER=... BACKUP_VERIFY_PASSWORD=... CONFIRM_EMPTY_DISPOSABLE_DB=yes scripts/verify_backup_restore.sh`.
+   La restauration est transactionnelle et refuse le nom de base source si `DB_NAME` est
+   fourni. Les clients `pg_dump`/`pg_restore` doivent partager la version majeure du
+   serveur. Vérifier le résultat puis détruire la base jetable selon la procédure VPS.
+6. Déployer d'abord sur préproduction, effectuer le pilote et vérifier santé, sauvegarde,
+   restauration, journaux et retour arrière. Promouvoir ensuite progressivement en
+   production avec fenêtres de migration et sauvegarde préalables.
+
+Les journaux JSON enregistrent l'identifiant de requête, méthode, chemin sans query string,
+statut et durée. Ils excluent corps, en-têtes, IP et paramètres de requête. Lors d'un
+incident, relever l'heure et `X-Request-ID`, consulter journald et `/health/ready`, vérifier
+l'état PostgreSQL et la dernière sauvegarde, puis escalader à l'exploitant. Ne jamais
+copier de jeton, mot de passe ou donnée client dans un ticket. Le modèle Nginx TLS est dans
+`ops/nginx/` et doit recevoir les noms de domaine et certificats du VPS.
 
 ## Modèles et migrations
 

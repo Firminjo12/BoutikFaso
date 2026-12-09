@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+import logging
 from uuid import UUID, uuid4
 
 import jwt
@@ -37,6 +38,7 @@ from app.services.tokens import (
 )
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 def _find_user_by_login(db: Session, identifier: str) -> User | None:
@@ -75,20 +77,21 @@ def _new_token_pair(
     "/register",
     response_model=TokenResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Créer un compte et sa première boutique",
+    summary="Créer un compte utilisateur",
 )
 def register(
     payload: RegisterRequest,
     request: Request,
     db: Session = Depends(get_db),
 ) -> TokenResponse:
-    filters = []
-    if payload.email:
-        filters.append(func.lower(User.email) == payload.email)
-    if payload.phone:
-        filters.append(User.phone == payload.phone)
-    if db.scalar(select(User.id).where(or_(*filters)).limit(1)):
-        raise HTTPException(status_code=409, detail="Ce compte existe déjà.")
+    if payload.email and db.scalar(
+        select(User.id).where(func.lower(User.email) == payload.email).limit(1)
+    ):
+        raise HTTPException(status_code=409, detail="Cet e-mail est déjà utilisé.")
+    if payload.phone and db.scalar(
+        select(User.id).where(User.phone == payload.phone).limit(1)
+    ):
+        raise HTTPException(status_code=409, detail="Ce numéro est déjà utilisé.")
 
     user = User(
         id=uuid4(),
@@ -99,37 +102,39 @@ def register(
     )
     db.add(user)
 
-    merchant = Merchant(
-        id=uuid4(),
-        name=payload.merchant_name,
-        phone=payload.merchant_phone,
-        address=payload.merchant_address,
-    )
-    db.add(merchant)
-    membership = MerchantMembership(
-        user_id=user.id,
-        merchant_id=merchant.id,
-        role=MembershipRole.OWNER,
-        is_active=True,
-    )
-    db.add(membership)
-
     session = new_user_session(user.id)
-    tokens = _new_token_pair(db, user, session, merchant.id)
-    record_audit(
-        db,
-        request,
-        "account.registered",
-        actor_user_id=user.id,
-        merchant_id=merchant.id,
-        target_type="merchant",
-        target_id=merchant.id,
-    )
+    tokens = _new_token_pair(db, user, session, None)
     try:
+        # L'utilisateur doit exister avant l'écriture du journal d'audit, dont
+        # actor_user_id est une clé étrangère vers users.
+        db.flush()
+        record_audit(
+            db,
+            request,
+            "account.registered",
+            actor_user_id=user.id,
+            merchant_id=None,
+            target_type="user",
+            target_id=user.id,
+        )
         db.commit()
-    except IntegrityError:
+    except IntegrityError as error:
         db.rollback()
-        raise HTTPException(status_code=409, detail="E-mail ou téléphone déjà utilisé.") from None
+        constraint = getattr(getattr(error.orig, "diag", None), "constraint_name", None)
+        logger.exception(
+            "account_registration_integrity_error",
+            extra={"constraint": constraint},
+        )
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Cet e-mail est déjà utilisé."
+                if constraint == "users_email_key"
+                else "Ce numéro est déjà utilisé."
+                if constraint == "users_phone_key"
+                else "La création du compte est bloquée par une contrainte de base de données."
+            ),
+        ) from None
     return tokens
 
 

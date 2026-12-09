@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from PIL import Image, UnidentifiedImageError
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import ValidationError
 from sqlalchemy import case, func, or_, select
@@ -587,3 +587,44 @@ def read_product_image(
     if root not in path.parents or not path.is_file():
         raise HTTPException(status_code=404, detail="Image introuvable.")
     return FileResponse(path, media_type=image.content_type, content_disposition_type="inline")
+
+
+@router.delete(
+    "/products/{product_id}/images/{image_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_product_image(
+    merchant_id: UUID,
+    product_id: UUID,
+    image_id: UUID,
+    request: Request,
+    context: AuthContext = Depends(require_path_merchant_roles(*CATALOG_EDITORS)),
+    db: Session = Depends(get_db),
+) -> Response:
+    image = db.scalar(
+        select(ProductImage).where(
+            ProductImage.id == image_id,
+            ProductImage.product_id == product_id,
+            ProductImage.merchant_id == merchant_id,
+        )
+    )
+    if image is None:
+        raise HTTPException(status_code=404, detail="Image introuvable.")
+    root = Path(get_settings().product_images_dir).resolve()
+    path = (root / image.storage_key).resolve()
+    if root not in path.parents:
+        raise HTTPException(status_code=404, detail="Image introuvable.")
+    image_id_for_audit = image.id
+    db.delete(image)
+    record_audit(
+        db,
+        request,
+        "product.image_deleted",
+        actor_user_id=context.user.id,
+        merchant_id=merchant_id,
+        target_type="product_image",
+        target_id=image_id_for_audit,
+    )
+    db.commit()
+    path.unlink(missing_ok=True)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

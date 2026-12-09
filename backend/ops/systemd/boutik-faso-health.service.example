@@ -1,0 +1,9 @@
+[Unit]
+Description=Vérification de disponibilité de l'API Boutik Faso
+
+[Service]
+Type=oneshot
+User=REMPLACER_PAR_UTILISATEUR_SERVICE
+Environment=HEALTH_URL=http://127.0.0.1:8000/api/v1/health/ready
+ExecStart=/opt/boutik-faso/backend/scripts/check_health.sh
+OnFailure=boutik-faso-alert.service

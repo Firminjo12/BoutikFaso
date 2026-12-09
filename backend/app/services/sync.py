@@ -177,6 +177,9 @@ def _apply_sale_create(
         idempotency_key=op.idempotency_key,
     )
     db.add(sale)
+    # Les lignes, mouvements et écritures de crédit référencent la vente :
+    # elle doit être insérée avant eux pour respecter les clés étrangères.
+    db.flush()
 
     for product, qty, l_total in line_values:
         db.add(
@@ -438,6 +441,9 @@ def _apply_product_create(
         status=RecordStatus.ACTIVE,
     )
     db.add(product)
+    # Le mouvement de stock initial référence le produit : il doit exister
+    # avant l'insertion du mouvement.
+    db.flush()
 
     if payload.initial_quantity > 0:
         db.add(
