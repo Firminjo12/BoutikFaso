@@ -1,19 +1,22 @@
 abstract final class AppRoutes {
   static const welcome = '/';
-  static const shopSetup = '/create-shop';
-  static const shopSuccess = '/create-shop/success';
-  static const login = '/login';
-  static const register = '/register';
-  static const passwordRecovery = '/password-recovery';
+  static const auth = '/auth';
+  static const createMerchant = '/create-merchant';
+  static const forgotPassword = '/forgot-password';
+  static const offlineLogin = '/offline-login';
   static const home = '/dashboard';
   static const sales = '/sales';
   static const products = '/products';
+  static const productDetails = '/products/details';
   static const stock = '/stock';
   static const clients = '/clients';
   static const debts = '/debts';
   static const expenses = '/expenses';
   static const reports = '/reports';
   static const settings = '/settings';
+  static const menu = '/menu';
+  static const notifications = '/notifications';
+  static const sync = '/sync';
   static const basket = '/basket';
   static const saleConfirmation = '/sales/confirmation';
   static const saleReceipt = '/sales/receipt';

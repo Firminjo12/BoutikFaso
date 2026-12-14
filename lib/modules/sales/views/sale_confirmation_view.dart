@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import '../../../core/navigation/app_navigation.dart';
 import '../../../core/routes/app_routes.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/section_card.dart';
 import '../controllers/sales_controller.dart';
@@ -40,18 +41,23 @@ class SaleConfirmationView extends GetView<SalesController> {
                               const CircleAvatar(
                                 radius: 28,
                                 backgroundColor: AppColors.primary,
-                                child: Icon(Icons.check,
-                                    color: Colors.white, size: 30),
+                                child: Icon(
+                                  Icons.check,
+                                  color: Colors.white,
+                                  size: 30,
+                                ),
                               ),
                               const SizedBox(height: 12),
-                              Text('Vente enregistrée avec succès',
-                                  textAlign: TextAlign.center,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleLarge),
+                              Text(
+                                'Vente enregistrée avec succès',
+                                textAlign: TextAlign.center,
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
                               const SizedBox(height: 4),
-                              Text('Reçu ${sale.receiptNumber}',
-                                  style: Theme.of(context).textTheme.bodyMedium),
+                              Text(
+                                'Reçu ${sale.receiptNumber}',
+                                style: Theme.of(context).textTheme.bodyMedium,
+                              ),
                             ],
                           ),
                         ),
@@ -61,12 +67,25 @@ class SaleConfirmationView extends GetView<SalesController> {
                           child: Column(
                             children: [
                               _DetailRow(
-                                label: sale.paymentMethod == PaymentMethod.credit
+                                label:
+                                    sale.paymentMethod == PaymentMethod.credit
                                     ? 'Montant à régler'
-                                    : 'Total encaissé',
+                                    : 'Total de la vente',
                                 value: _formatFcfa(sale.total),
                                 emphasize: true,
                               ),
+                              if (sale.amountReceived != null) ...[
+                                const SizedBox(height: 8),
+                                _DetailRow(
+                                  label: 'Montant reçu',
+                                  value: _formatFcfa(sale.amountReceived!),
+                                ),
+                                const SizedBox(height: 8),
+                                _DetailRow(
+                                  label: 'Monnaie à rendre',
+                                  value: _formatFcfa(sale.changeDue ?? 0),
+                                ),
+                              ],
                               const Divider(height: 20),
                               _DetailRow(
                                 label: 'Mode de paiement',
@@ -74,9 +93,15 @@ class SaleConfirmationView extends GetView<SalesController> {
                               ),
                               if (sale.clientName != null) ...[
                                 const SizedBox(height: 8),
-                                _DetailRow(label: 'Client', value: sale.clientName!),
+                                _DetailRow(
+                                  label: 'Client',
+                                  value: sale.clientName!,
+                                ),
                                 const SizedBox(height: 8),
-                                _DetailRow(label: 'Solde ajouté aux dettes', value: _formatFcfa(sale.total)),
+                                _DetailRow(
+                                  label: 'Solde ajouté aux dettes',
+                                  value: _formatFcfa(sale.total),
+                                ),
                               ],
                               const SizedBox(height: 8),
                               _DetailRow(
@@ -91,9 +116,11 @@ class SaleConfirmationView extends GetView<SalesController> {
                           title: 'Articles vendus (${sale.lines.length})',
                           child: Column(
                             children: [
-                              for (var index = 0;
-                                  index < sale.lines.length;
-                                  index++) ...[
+                              for (
+                                var index = 0;
+                                index < sale.lines.length;
+                                index++
+                              ) ...[
                                 if (index > 0) const Divider(height: 18),
                                 _SaleLineRow(line: sale.lines[index]),
                               ],
@@ -113,7 +140,8 @@ class SaleConfirmationView extends GetView<SalesController> {
                                   icon: const Icon(Icons.receipt_long_outlined),
                                   label: const Text('Voir le reçu'),
                                   style: OutlinedButton.styleFrom(
-                                      minimumSize: const Size(0, 48)),
+                                    minimumSize: const Size(0, 48),
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 12),
@@ -149,7 +177,8 @@ class SaleConfirmationView extends GetView<SalesController> {
                                   icon: const Icon(Icons.receipt_long_outlined),
                                   label: const Text('Voir le reçu'),
                                   style: OutlinedButton.styleFrom(
-                                      minimumSize: const Size(0, 48)),
+                                    minimumSize: const Size(0, 48),
+                                  ),
                                 ),
                               ),
                             ],
@@ -185,9 +214,8 @@ class _DetailRow extends StatelessWidget {
         Text(
           value,
           style: emphasize
-              ? Theme.of(context).textTheme.titleLarge?.copyWith(
-                    color: AppColors.primary,
-                  )
+              ? Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(color: AppColors.primary)
               : Theme.of(context).textTheme.titleSmall,
         ),
       ],
@@ -205,26 +233,20 @@ class _SaleLineRow extends StatelessWidget {
     return Row(
       children: [
         Expanded(
-          child: Text('${line.productName} × ${line.quantity}',
-              style: Theme.of(context).textTheme.bodyLarge),
+          child: Text(
+            '${line.productName} × ${line.quantity}',
+            style: Theme.of(context).textTheme.bodyLarge,
+          ),
         ),
-        Text(_formatFcfa(line.total),
-            style: Theme.of(context).textTheme.titleSmall),
+        Text(
+          _formatFcfa(line.total),
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
       ],
     );
   }
 }
 
-String _formatFcfa(int value) {
-  final digits = value.toString();
-  final result = StringBuffer();
-  for (var index = 0; index < digits.length; index++) {
-    if (index > 0 && (digits.length - index) % 3 == 0) result.write(' ');
-    result.write(digits[index]);
-  }
-  return '${result.toString()} F';
-}
+String _formatFcfa(int value) => formatFcfa(value);
 
-String _formatDate(DateTime date) =>
-    '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year} '
-    '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
+String _formatDate(DateTime date) => formatDateTime(date);

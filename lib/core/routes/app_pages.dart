@@ -1,45 +1,49 @@
-import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
-import '../../modules/cashier/bindings/cashier_binding.dart';
+import '../../modules/auth/views/auth_view.dart';
+import '../../modules/auth/views/forgot_password_view.dart';
+import '../../modules/auth/views/offline_login_view.dart';
 import '../../modules/cashier/views/cart_view.dart';
 import '../../modules/cashier/views/cashier_view.dart';
-import '../../modules/auth/views/login_view.dart';
-import '../../modules/auth/views/register_view.dart';
-import '../../modules/auth/views/password_recovery_view.dart';
-import '../../modules/auth/views/shop_setup_view.dart';
-import '../../modules/auth/views/shop_success_view.dart';
 import '../../modules/clients/bindings/clients_binding.dart';
 import '../../modules/clients/views/clients_view.dart';
 import '../../modules/expenses/bindings/expenses_binding.dart';
 import '../../modules/expenses/views/expenses_view.dart';
 import '../../modules/home/bindings/home_binding.dart';
 import '../../modules/home/views/home_view.dart';
+import '../../modules/home/views/reports_view.dart';
+import '../../modules/home/views/settings_view.dart';
+import '../../modules/menu/views/menu_view.dart';
+import '../../modules/notifications/views/notifications_view.dart';
 import '../../modules/products/bindings/products_binding.dart';
 import '../../modules/products/views/products_view.dart';
+import '../../modules/products/views/product_details_view.dart';
+import '../../modules/shared/bindings/app_data_binding.dart';
 import '../../modules/stock/bindings/stock_binding.dart';
 import '../../modules/stock/views/stock_view.dart';
+import '../../modules/sync/views/sync_view.dart';
+import '../../modules/welcome/views/welcome_view.dart';
+import '../../modules/auth/views/create_merchant_view.dart';
 import '../../modules/sales/bindings/sales_binding.dart';
 import '../../modules/sales/views/sale_confirmation_view.dart';
 import '../../modules/sales/views/sale_receipt_view.dart';
-import '../../modules/settings/views/settings_view.dart';
-import '../../modules/shared/views/feature_placeholder_view.dart';
-import '../../modules/welcome/views/welcome_view.dart';
 import 'app_routes.dart';
 
 abstract final class AppPages {
   static final pages = <GetPage<dynamic>>[
     GetPage<void>(name: AppRoutes.welcome, page: () => const WelcomeView()),
-    GetPage<void>(name: AppRoutes.shopSetup, page: () => const ShopSetupView()),
+    GetPage<void>(name: AppRoutes.auth, page: () => const AuthView()),
     GetPage<void>(
-      name: AppRoutes.shopSuccess,
-      page: () => const ShopSuccessView(),
+      name: AppRoutes.forgotPassword,
+      page: () => const ForgotPasswordView(),
     ),
-    GetPage<void>(name: AppRoutes.login, page: () => const LoginView()),
-    GetPage<void>(name: AppRoutes.register, page: () => const RegisterView()),
     GetPage<void>(
-      name: AppRoutes.passwordRecovery,
-      page: () => const PasswordRecoveryView(),
+      name: AppRoutes.offlineLogin,
+      page: () => const OfflineLoginView(),
+    ),
+    GetPage<void>(
+      name: AppRoutes.createMerchant,
+      page: () => const CreateMerchantView(),
     ),
     GetPage<void>(
       name: AppRoutes.home,
@@ -49,12 +53,17 @@ abstract final class AppPages {
     GetPage<void>(
       name: AppRoutes.sales,
       page: () => const CashierView(),
-      binding: CashierBinding(),
+      binding: AppDataBinding(),
     ),
     GetPage<void>(
       name: AppRoutes.products,
       page: () => const ProductsView(),
       binding: ProductsBinding(),
+    ),
+    GetPage<void>(
+      name: AppRoutes.productDetails,
+      page: () => const ProductDetailsView(),
+      binding: StockBinding(),
     ),
     GetPage<void>(
       name: AppRoutes.stock,
@@ -76,21 +85,35 @@ abstract final class AppPages {
       page: () => const ExpensesView(),
       binding: ExpensesBinding(),
     ),
-    _placeholder(
-      AppRoutes.reports,
-      'Rapports',
-      'Les rapports seront disponibles dans un prochain point du planning.',
-      Icons.bar_chart_outlined,
+    GetPage<void>(
+      name: AppRoutes.reports,
+      page: () => const ReportsView(),
+      binding: HomeBinding(),
     ),
     GetPage<void>(
       name: AppRoutes.settings,
       page: () => const SettingsView(),
-      binding: HomeBinding(),
+      binding: AppDataBinding(),
+    ),
+    GetPage<void>(
+      name: AppRoutes.menu,
+      page: () => const MenuView(),
+      binding: AppDataBinding(),
+    ),
+    GetPage<void>(
+      name: AppRoutes.notifications,
+      page: () => const NotificationsView(),
+      binding: AppDataBinding(),
+    ),
+    GetPage<void>(
+      name: AppRoutes.sync,
+      page: () => const SyncView(),
+      binding: AppDataBinding(),
     ),
     GetPage<void>(
       name: AppRoutes.basket,
       page: () => const CartView(),
-      binding: CashierBinding(),
+      binding: AppDataBinding(),
     ),
     GetPage<void>(
       name: AppRoutes.saleConfirmation,
@@ -103,18 +126,4 @@ abstract final class AppPages {
       binding: SalesBinding(),
     ),
   ];
-
-  static GetPage<void> _placeholder(
-    String route,
-    String title,
-    String description,
-    IconData icon,
-  ) => GetPage<void>(
-    name: route,
-    page: () => FeaturePlaceholderView(
-      title: title,
-      description: description,
-      icon: icon,
-    ),
-  );
 }

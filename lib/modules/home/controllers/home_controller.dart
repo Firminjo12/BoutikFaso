@@ -7,11 +7,13 @@ import '../../products/controllers/products_controller.dart';
 import '../../sales/controllers/sales_controller.dart';
 import '../../sales/models/sale.dart';
 import '../../stock/controllers/stock_controller.dart';
+import '../../../core/api/remote_data_controller.dart';
 
 class HomeController extends GetxController {
   final message = 'Votre commerce, près de chez vous.'.obs;
   final revision = 0.obs;
   final showMore = false.obs;
+  final reportPeriod = '7 jours'.obs;
   final List<Worker> _workers = [];
 
   @override
@@ -42,28 +44,39 @@ class HomeController extends GetxController {
   ProductsController get productsController => Get.find<ProductsController>();
   StockController get stockController => Get.find<StockController>();
 
-  int get revenueToday =>
-      salesForDay(DateTime.now()).fold(0, (sum, sale) => sum + sale.total);
-  int get salesToday => salesForDay(DateTime.now()).length;
-  int get expensesToday => expensesController.todayTotal;
-  int get estimatedProfitToday =>
-      salesForDay(DateTime.now()).fold(
-        0,
-        (sum, sale) =>
-            sum +
-            sale.lines.fold(
-              0,
-              (lineSum, line) => lineSum + line.estimatedMargin,
-            ),
-      ) -
-      expensesToday;
-  int get outstandingDebts => clientsController.totalOutstanding;
-  int get stockAlertCount => stockController.alertProducts.length;
+  RemoteDataController get remoteData => Get.find<RemoteDataController>();
+
+  int get revenueToday => _remoteInt(
+    'sales_total',
+    salesForDay(DateTime.now()).fold(0, (sum, sale) => sum + sale.total),
+  );
+  int get salesToday =>
+      _remoteInt('sales_count', salesForDay(DateTime.now()).length);
+  int get expensesToday =>
+      _remoteInt('expenses_total', expensesController.todayTotal);
+  int get estimatedProfitToday => _remoteInt('estimated_net_profit', 0);
+  int get outstandingDebts =>
+      _remoteInt('credit_outstanding', clientsController.totalOutstanding);
+  int get stockAlertCount =>
+      _remoteInt('low_stock_products', stockController.alertProducts.length) +
+      _remoteInt('out_of_stock_products', 0);
 
   List<int> get lastSevenDaysRevenue => List.generate(7, (index) {
+    final remoteDays =
+        (remoteData.weekDashboard['daily_totals'] as List?) ?? const [];
+    if (remoteDays.length == 7) {
+      return _toInt((remoteDays[index] as Map)['sales_total']);
+    }
     final date = DateTime.now().subtract(Duration(days: 6 - index));
     return salesForDay(date).fold(0, (sum, sale) => sum + sale.total);
   });
+
+  int _remoteInt(String key, int fallback) {
+    final value = remoteData.todayDashboard[key];
+    return value == null ? fallback : _toInt(value);
+  }
+
+  int _toInt(dynamic value) => (num.tryParse(value.toString()) ?? 0).round();
 
   List<String> get lastSevenDaysLabels => List.generate(7, (index) {
     final date = DateTime.now().subtract(Duration(days: 6 - index));

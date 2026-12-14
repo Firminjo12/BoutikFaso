@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
 import '../../clients/controllers/clients_controller.dart';
 import '../../clients/models/client.dart';
 import '../models/sale.dart';
@@ -18,13 +20,28 @@ class PaymentMethodDialog extends StatefulWidget {
 class _PaymentMethodDialogState extends State<PaymentMethodDialog> {
   PaymentMethod _method = PaymentMethod.cash;
   String? _clientId;
+  final _receivedController = TextEditingController();
+
+  @override
+  void dispose() {
+    _receivedController.dispose();
+    super.dispose();
+  }
+
+  int? get _receivedAmount => int.tryParse(_receivedController.text);
+  int get _change => (_receivedAmount ?? widget.total) - widget.total;
+  bool get _canConfirm =>
+      (_method != PaymentMethod.credit || _clientId != null) &&
+      (_method != PaymentMethod.cash ||
+          (_receivedAmount != null && _receivedAmount! >= widget.total));
 
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final clientsController = Get.find<ClientsController>();
     return AlertDialog(
-      title: const Text('Mode de paiement'),
+      scrollable: true,
+      title: const Text('Paiement'),
       content: SizedBox(
         width: width < 520 ? width - 72 : 420,
         child: Column(
@@ -56,7 +73,7 @@ class _PaymentMethodDialogState extends State<PaymentMethodDialog> {
             ),
             const SizedBox(height: 16),
             Text(
-              'Choisissez le mode de paiement',
+              'Comment le client paie-t-il ?',
               style: Theme.of(context).textTheme.titleSmall,
             ),
             const SizedBox(height: 10),
@@ -68,10 +85,52 @@ class _PaymentMethodDialogState extends State<PaymentMethodDialog> {
                   ChoiceChip(
                     label: Text(method.label),
                     selected: _method == method,
-                    onSelected: (_) => setState(() => _method = method),
+                    onSelected: (_) => setState(() {
+                      _method = method;
+                      _receivedController.clear();
+                    }),
                   ),
               ],
             ),
+            if (_method == PaymentMethod.cash) ...[
+              const SizedBox(height: 14),
+              TextField(
+                controller: _receivedController,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                  labelText: 'Montant reçu (FCFA)',
+                  prefixIcon: Icon(Icons.payments_outlined),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Monnaie à rendre',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                  ),
+                  Text(
+                    _formatFcfa(_change < 0 ? 0 : _change),
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      color: AppColors.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              if (_receivedAmount != null && _receivedAmount! < widget.total)
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text(
+                    'Le montant reçu doit couvrir le total.',
+                    style: TextStyle(color: AppColors.error, fontSize: 12),
+                  ),
+                ),
+            ],
             const SizedBox(height: 14),
             Obx(() {
               final clients = clientsController.clients.toList();
@@ -128,9 +187,9 @@ class _PaymentMethodDialogState extends State<PaymentMethodDialog> {
             Text(
               _method == PaymentMethod.credit
                   ? 'Le montant sera ajouté au solde dû du client.'
-                  : 'La vente et le mode choisi seront enregistrés sur cet appareil. '
-                        'Le total d’achats du client sera mis à jour si vous en sélectionnez un. '
-                        'Aucune transaction Orange Money ou Moov Money n’est déclenchée.',
+                  : _method == PaymentMethod.cash
+                  ? 'La vente et le montant encaissé seront enregistrés sur cet appareil.'
+                  : 'Le mode choisi sera enregistré. Aucune transaction Orange Money ou Moov Money n’est déclenchée.',
               style: TextStyle(color: AppColors.muted, height: 1.4),
             ),
           ],
@@ -139,13 +198,19 @@ class _PaymentMethodDialogState extends State<PaymentMethodDialog> {
       actions: [
         TextButton(onPressed: Get.back<void>, child: const Text('Annuler')),
         FilledButton.icon(
-          onPressed: _method == PaymentMethod.credit && _clientId == null
+          onPressed: !_canConfirm
               ? null
               : () => Get.back<CheckoutPayment>(
-                  result: CheckoutPayment(method: _method, clientId: _clientId),
+                  result: CheckoutPayment(
+                    method: _method,
+                    clientId: _clientId,
+                    amountReceived: _method == PaymentMethod.cash
+                        ? _receivedAmount
+                        : null,
+                  ),
                 ),
           icon: const Icon(Icons.check_circle_outline),
-          label: const Text('Confirmer la vente'),
+          label: const Text('Confirmer le paiement'),
         ),
       ],
     );
@@ -214,12 +279,4 @@ class _ClientFormDialogState extends State<ClientFormDialog> {
   );
 }
 
-String _formatFcfa(int value) {
-  final digits = value.toString();
-  final result = StringBuffer();
-  for (var index = 0; index < digits.length; index++) {
-    if (index > 0 && (digits.length - index) % 3 == 0) result.write(' ');
-    result.write(digits[index]);
-  }
-  return '${result.toString()} F';
-}
+String _formatFcfa(int value) => formatFcfa(value);

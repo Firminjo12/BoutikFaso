@@ -1,10 +1,14 @@
 import 'package:get/get.dart';
 
+import '../../shared/bindings/app_data_binding.dart';
 import '../controllers/products_controller.dart';
 
-class ProductsBinding extends Bindings {
+class ProductsBinding extends AppDataBinding {
   @override
   void dependencies() {
-    Get.put<ProductsController>(ProductsController(), permanent: true);
+    super.dependencies();
+    if (!Get.isRegistered<ProductsController>()) {
+      Get.put<ProductsController>(ProductsController(), permanent: true);
+    }
   }
 }

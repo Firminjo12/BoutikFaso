@@ -1,12 +1,11 @@
 {
-    "name": "boutik_faso",
-    "short_name": "boutik_faso",
+    "name": "Boutik Faso",
+    "short_name": "Boutik Faso",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#F5F7F8",
+    "theme_color": "#17633A",
+    "description": "Gérez votre boutique, vos ventes et votre stock avec Boutik Faso.",
     "prefer_related_applications": false,
     "icons": [
         {

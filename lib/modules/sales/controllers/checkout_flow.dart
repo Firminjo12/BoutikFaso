@@ -15,7 +15,7 @@ Future<void> checkoutCart() async {
   );
   if (payment == null) return;
 
-  final sale = Get.find<SalesController>().completeSale(payment);
+  final sale = await Get.find<SalesController>().completeSale(payment);
   if (sale == null) {
     Get.snackbar(
       'Vente non enregistrée',

@@ -27,6 +27,8 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
   final _descriptionController = TextEditingController();
   late String _category;
   String? _imagePath;
+  Uint8List? _imageBytes;
+  String? _imageFilename;
 
   ProductsController get _productsController => Get.find<ProductsController>();
 
@@ -36,13 +38,24 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     final product = widget.product;
     _nameController.text = product?.name ?? '';
     _skuController.text = product?.sku ?? '';
-    _purchaseController.text = product?.purchasePrice.toString() ?? '';
-    _saleController.text = product?.salePrice.toString() ?? '';
-    _quantityController.text = product?.quantity.toString() ?? '';
+    _purchaseController.text = product?.purchasePrice.toString() ?? '0';
+    _saleController.text = product?.salePrice.toString() ?? '0';
+    _quantityController.text = product?.quantity.toString() ?? '0';
     _thresholdController.text = product?.alertThreshold.toString() ?? '5';
     _descriptionController.text = product?.description ?? '';
-    _category = product?.category ?? _productsController.categories.first;
+
+    final available = _productsController.categories;
+    if (product != null) {
+      _category = product.category;
+    } else if (available.isNotEmpty) {
+      _category = available.first;
+    } else {
+      _category = 'Sans catégorie';
+    }
+
     _imagePath = product?.imagePath;
+    _imageBytes = product?.imageBytes;
+    _imageFilename = product?.imageFilename;
   }
 
   @override
@@ -112,36 +125,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                               controller: _nameController,
                               validator: _requiredText,
                             ),
-                            SizedBox(
-                              width: fieldWidth,
-                              child: Obx(
-                                () => DropdownButtonFormField<String>(
-                                  key: ValueKey(
-                                    _productsController.categories.length,
-                                  ),
-                                  initialValue: _category,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Catégorie',
-                                  ),
-                                  items: [
-                                    for (final category
-                                        in _productsController.categories)
-                                      DropdownMenuItem(
-                                        value: category,
-                                        child: Text(category),
-                                      ),
-                                  ],
-                                  onChanged: (value) {
-                                    if (value != null) {
-                                      setState(() => _category = value);
-                                    }
-                                  },
-                                  validator: (value) => value == null
-                                      ? 'Choisissez une catégorie'
-                                      : null,
-                                ),
-                              ),
-                            ),
+                            _categorySelector(fieldWidth),
                             _field(
                               width: fieldWidth,
                               label: 'Code produit / SKU',
@@ -215,6 +199,93 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     );
   }
 
+  Widget _categorySelector(double width) {
+    return SizedBox(
+      width: width,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Obx(() {
+              final catList = _productsController.categories.toList();
+              if (!catList.contains('Sans catégorie')) {
+                catList.insert(0, 'Sans catégorie');
+              }
+              final selectedValue = catList.contains(_category)
+                  ? _category
+                  : catList.first;
+              return DropdownButtonFormField<String>(
+                key: ValueKey('${catList.length}_$selectedValue'),
+                initialValue: selectedValue,
+                decoration: const InputDecoration(
+                  labelText: 'Catégorie',
+                ),
+                items: [
+                  for (final cat in catList)
+                    DropdownMenuItem(
+                      value: cat,
+                      child: Text(cat),
+                    ),
+                ],
+                onChanged: (value) {
+                  if (value != null) {
+                    setState(() => _category = value);
+                  }
+                },
+                validator: (value) =>
+                    value == null || value.isEmpty ? 'Choisissez une catégorie' : null,
+              );
+            }),
+          ),
+          const SizedBox(width: 4),
+          IconButton(
+            tooltip: 'Ajouter une catégorie',
+            icon: const Icon(Icons.add_circle_outline),
+            onPressed: _showAddCategoryDialog,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showAddCategoryDialog() async {
+    final textController = TextEditingController();
+    final newCategory = await Get.dialog<String>(
+      AlertDialog(
+        title: const Text('Nouvelle catégorie'),
+        content: TextField(
+          controller: textController,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Nom de la catégorie',
+            hintText: 'ex. Épicerie',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Get.back<String>(),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final name = textController.text.trim();
+              if (name.isNotEmpty) {
+                Get.back<String>(result: name);
+              }
+            },
+            child: const Text('Créer'),
+          ),
+        ],
+      ),
+    );
+    if (newCategory != null && newCategory.isNotEmpty) {
+      _productsController.addCategory(newCategory);
+      setState(() {
+        _category = newCategory;
+      });
+    }
+  }
+
   Widget _imagePicker(double width) => SizedBox(
     width: width,
     child: Column(
@@ -231,6 +302,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                 height: 86,
                 child: ProductImage(
                   imagePath: _imagePath,
+                  imageBytes: _imageBytes,
                   placeholder: Container(
                     color: const Color(0xFFF0F4F1),
                     child: const Icon(Icons.add_a_photo_outlined, size: 30),
@@ -248,12 +320,18 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                     onPressed: _pickImage,
                     icon: const Icon(Icons.photo_library_outlined),
                     label: Text(
-                      _imagePath == null ? 'Choisir une image' : 'Changer',
+                      _imagePath == null && _imageBytes == null
+                          ? 'Choisir une image'
+                          : 'Changer',
                     ),
                   ),
-                  if (_imagePath != null)
+                  if (_imagePath != null || _imageBytes != null)
                     TextButton.icon(
-                      onPressed: () => setState(() => _imagePath = null),
+                      onPressed: () => setState(() {
+                        _imagePath = null;
+                        _imageBytes = null;
+                        _imageFilename = null;
+                      }),
                       icon: const Icon(Icons.delete_outline),
                       label: const Text('Retirer'),
                     ),
@@ -278,8 +356,14 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     );
     if (files.isEmpty) return;
     final path = files.first.path;
-    if (path != null && mounted) {
-      setState(() => _imagePath = path);
+    if (mounted) {
+      final bytes = await files.first.readAsBytes();
+      if (!mounted) return;
+      setState(() {
+        _imagePath = path;
+        _imageBytes = bytes;
+        _imageFilename = files.first.name;
+      });
     }
   }
 
@@ -311,8 +395,9 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     if (value == null || value.trim().isEmpty) {
       return 'Ce champ est obligatoire';
     }
-    if (int.tryParse(value) == null) {
-      return 'Entrez un nombre entier valide';
+    final number = int.tryParse(value);
+    if (number == null || number < 0) {
+      return 'Entrez un nombre entier valide (>= 0)';
     }
     return null;
   }
@@ -331,6 +416,8 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
       alertThreshold: int.parse(_thresholdController.text),
       description: _descriptionController.text.trim(),
       imagePath: _imagePath,
+      imageBytes: _imageBytes,
+      imageFilename: _imageFilename,
     );
     Get.back<Product>(result: product);
   }

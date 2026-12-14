@@ -29,10 +29,16 @@ class SectionCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(title, style: Theme.of(context).textTheme.titleMedium),
+                      Text(
+                        title,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
                       if (subtitle case final subtitle?) ...[
                         const SizedBox(height: 4),
-                        Text(subtitle, style: Theme.of(context).textTheme.bodyMedium),
+                        Text(
+                          subtitle,
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
                       ],
                     ],
                   ),

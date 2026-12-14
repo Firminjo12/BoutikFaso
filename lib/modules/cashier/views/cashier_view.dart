@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import '../../../core/navigation/app_navigation.dart';
 import '../../../core/routes/app_routes.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
 import '../../products/models/product.dart';
 import '../../products/widgets/product_image.dart';
 import '../controllers/cart_controller.dart';
@@ -545,12 +546,4 @@ IconData _productIcon(String category) => switch (category.toLowerCase()) {
   _ => Icons.inventory_2_outlined,
 };
 
-String _formatFcfa(int value) {
-  final digits = value.toString();
-  final result = StringBuffer();
-  for (var index = 0; index < digits.length; index++) {
-    if (index > 0 && (digits.length - index) % 3 == 0) result.write(' ');
-    result.write(digits[index]);
-  }
-  return '${result.toString()} F';
-}
+String _formatFcfa(int value) => formatFcfa(value);

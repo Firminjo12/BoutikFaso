@@ -15,7 +15,9 @@ class CartView extends GetView<CartController> {
       title: 'Panier',
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final width = constraints.maxWidth < 740 ? constraints.maxWidth : 740.0;
+          final width = constraints.maxWidth < 740
+              ? constraints.maxWidth
+              : 740.0;
           return Center(
             child: SizedBox(
               width: width,

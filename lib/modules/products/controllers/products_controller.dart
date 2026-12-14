@@ -1,5 +1,13 @@
-import 'package:get/get.dart';
+import 'dart:async';
 
+import 'package:dio/dio.dart';
+import 'package:get/get.dart' hide FormData, MultipartFile;
+import 'package:http_parser/http_parser.dart';
+
+import '../../../core/api/api_client.dart';
+import '../../../core/api/remote_data_controller.dart';
+import '../../../core/api/offline_sync_service.dart';
+import '../../cashier/controllers/cart_controller.dart';
 import '../models/product.dart';
 
 enum ProductStatusFilter { all, available, low, outOfStock }
@@ -10,58 +18,9 @@ class ProductsController extends GetxController {
   final selectedCategory = 'Toutes les catégories'.obs;
   final selectedStatus = ProductStatusFilter.all.obs;
 
-  final products = <Product>[
-    const Product(
-      id: 'p-1',
-      name: 'Riz parfumé 5 kg',
-      category: 'Vivres',
-      purchasePrice: 2800,
-      salePrice: 3200,
-      quantity: 14,
-      alertThreshold: 5,
-      sku: 'BF-RIZ-005',
-    ),
-    const Product(
-      id: 'p-2',
-      name: 'Huile Dinor 1 L',
-      category: 'Vivres',
-      purchasePrice: 950,
-      salePrice: 1150,
-      quantity: 9,
-      alertThreshold: 4,
-      sku: 'BF-HUI-001',
-    ),
-    const Product(
-      id: 'p-3',
-      name: 'Sucre en poudre 1 kg',
-      category: 'Vivres',
-      purchasePrice: 600,
-      salePrice: 750,
-      quantity: 3,
-      alertThreshold: 5,
-      sku: 'BF-SUC-001',
-    ),
-    const Product(
-      id: 'p-4',
-      name: 'Savon Citec',
-      category: 'Hygiène',
-      purchasePrice: 300,
-      salePrice: 400,
-      quantity: 22,
-      alertThreshold: 6,
-      sku: 'BF-SAV-001',
-    ),
-    const Product(
-      id: 'p-5',
-      name: 'Eau minérale 1,5 L',
-      category: 'Boissons',
-      purchasePrice: 300,
-      salePrice: 500,
-      quantity: 0,
-      alertThreshold: 4,
-      sku: 'BF-EAU-015',
-    ),
-  ].obs;
+  final products = <Product>[].obs;
+  final Map<String, Future<String?>> _pendingProductCreates = {};
+  final Map<String, String> _serverProductIds = {};
 
   List<Product> get filteredProducts {
     final query = searchQuery.value.trim().toLowerCase();
@@ -88,18 +47,241 @@ class ProductsController extends GetxController {
 
   void saveProduct(Product product) {
     final index = products.indexWhere((item) => item.id == product.id);
+    final previous = index < 0 ? null : products[index];
     if (index == -1) {
       products.insert(0, product);
     } else {
       products[index] = product;
     }
+    if (previous == null) {
+      _pendingProductCreates[product.id] = _persistProduct(product, previous);
+    } else {
+      unawaited(_persistProduct(product, previous));
+    }
+  }
+
+  Future<String?> ensureRemoteProduct(String id) async {
+    if (_serverProductIds.containsKey(id)) return _serverProductIds[id];
+    if (RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(id)) return id;
+    return _pendingProductCreates[id];
+  }
+
+  Future<String?> _persistProduct(Product product, Product? previous) async {
+    final api = ApiClient.instance;
+    final remote = Get.find<RemoteDataController>();
+    try {
+      String? categoryId = remote.categoryIds[product.category];
+
+      if (categoryId == null &&
+          product.category.isNotEmpty &&
+          product.category != 'Sans catégorie') {
+        try {
+          final catResponse = await api.dio.post<Map<String, dynamic>>(
+            '${api.merchantPath}/categories',
+            data: {'name': product.category},
+          );
+          categoryId = catResponse.data!['id'].toString();
+          remote.categoryIds[product.category] = categoryId;
+          if (!categories.contains(product.category)) {
+            categories.add(product.category);
+          }
+        } on DioException catch (e) {
+          if (e.response?.statusCode == 409) {
+            await remote.loadFromServer();
+            categoryId = remote.categoryIds[product.category];
+          }
+        }
+      }
+
+      late final Map<String, dynamic> result;
+      if (previous == null) {
+        result = (await api.dio.post<Map<String, dynamic>>(
+          '${api.merchantPath}/products',
+          data: {
+            'name': product.name,
+            'category_id': categoryId,
+            'sku': product.sku.isEmpty ? null : product.sku,
+            'purchase_price': product.purchasePrice,
+            'sale_price': product.salePrice,
+            'stock_alert_threshold': product.alertThreshold,
+            'initial_quantity': product.quantity,
+          },
+        )).data!;
+        final index = products.indexWhere((item) => item.id == product.id);
+        final serverId = result['id'].toString();
+        _serverProductIds[product.id] = serverId;
+        final cart = Get.isRegistered<CartController>()
+            ? Get.find<CartController>()
+            : null;
+        final cartQuantity = cart?.quantities.remove(product.id);
+        if (index >= 0) {
+          products[index] = product.copyWith(
+            id: serverId,
+            quantity: _asInt(result['quantity']),
+          );
+        }
+        if (cartQuantity != null) cart?.quantities[serverId] = cartQuantity;
+        await _uploadImage(serverId, product);
+        await remote.loadFromServer();
+        return serverId;
+      } else {
+        result = (await api.dio.patch<Map<String, dynamic>>(
+          '${api.merchantPath}/products/${product.id}',
+          data: {
+            'name': product.name,
+            'category_id': categoryId,
+            'sku': product.sku.isEmpty ? null : product.sku,
+            'purchase_price': product.purchasePrice,
+            'sale_price': product.salePrice,
+            'stock_alert_threshold': product.alertThreshold,
+          },
+        )).data!;
+        final delta = product.quantity - previous.quantity;
+        if (delta != 0) {
+          await api.dio.post<void>(
+            '${api.merchantPath}/stock/movements',
+            data: {
+              'product_id': product.id,
+              'movement_type': delta > 0 ? 'entry' : 'exit',
+              'quantity': delta.abs(),
+              'note': 'Ajustement depuis la fiche produit',
+            },
+          );
+        }
+        if (product.imagePath != previous.imagePath ||
+            product.imageBytes != null) {
+          if (product.imageBytes == null &&
+              product.imagePath == null &&
+              previous.imagePath != null) {
+            await _deleteImage(product.id, previous.imagePath!);
+          } else {
+            await _uploadImage(product.id, product);
+          }
+        }
+      }
+      await remote.loadFromServer();
+      return product.id;
+    } on DioException catch (e) {
+      if (e.response == null) {
+        final queue = Get.find<OfflineSyncService>();
+        var categoryId = remote.categoryIds[product.category];
+        if (categoryId == null &&
+            product.category.isNotEmpty &&
+            product.category != 'Sans catégorie') {
+          categoryId = await queue.enqueue('category.create', {'name': product.category});
+          remote.categoryIds[product.category] = categoryId;
+          if (!categories.contains(product.category)) {
+            categories.add(product.category);
+          }
+        }
+        if (previous == null) {
+          final id = await queue.enqueue('product.create', {
+            'name': product.name,
+            'category_id': categoryId,
+            'sku': product.sku.isEmpty ? null : product.sku,
+            'purchase_price': product.purchasePrice,
+            'sale_price': product.salePrice,
+            'stock_alert_threshold': product.alertThreshold,
+            'initial_quantity': product.quantity,
+          });
+          _serverProductIds[product.id] = id;
+          final index = products.indexWhere((item) => item.id == product.id);
+          if (index >= 0) products[index] = product.copyWith(id: id);
+          _pendingProductCreates.remove(product.id);
+          return id;
+        }
+        if (RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(product.id)) {
+          await queue.enqueue('product.update', {
+            'product_id': product.id,
+            'name': product.name,
+            'category_id': categoryId,
+            'sku': product.sku.isEmpty ? null : product.sku,
+            'purchase_price': product.purchasePrice,
+            'sale_price': product.salePrice,
+            'stock_alert_threshold': product.alertThreshold,
+          });
+          final delta = product.quantity - previous.quantity;
+          if (delta != 0) {
+            await queue.enqueue('stock.movement', {
+              'product_id': product.id,
+              'movement_type': delta > 0 ? 'entry' : 'exit',
+              'quantity': delta.abs(),
+              'note': 'Ajustement depuis la fiche produit',
+            });
+          }
+          return product.id;
+        }
+      }
+      Get.snackbar('Produit non synchronisé', _detail(e));
+      await remote.loadFromServer();
+      return null;
+    } catch (e) {
+      Get.snackbar('Produit non synchronisé', e.toString());
+      await remote.loadFromServer();
+      return null;
+    }
+  }
+
+  Future<void> _uploadImage(String productId, Product product) async {
+    final path = product.imagePath;
+    final filename =
+        product.imageFilename ?? path?.split('/').last ?? 'image.png';
+    if (product.imageBytes == null &&
+        (path == null ||
+            path.isEmpty ||
+            path.startsWith('/') ||
+            path.startsWith('http'))) {
+      return;
+    }
+    final extension = filename.toLowerCase().split('.').last;
+    final contentType = switch (extension) {
+      'jpg' || 'jpeg' => MediaType('image', 'jpeg'),
+      'webp' => MediaType('image', 'webp'),
+      _ => MediaType('image', 'png'),
+    };
+    await ApiClient.instance.dio.post<void>(
+      '${ApiClient.instance.merchantPath}/products/$productId/images',
+      data: FormData.fromMap({
+        'file': product.imageBytes != null
+            ? MultipartFile.fromBytes(
+                product.imageBytes!,
+                filename: filename,
+                contentType: contentType,
+              )
+            : await MultipartFile.fromFile(
+                path!,
+                filename: filename,
+                contentType: contentType,
+              ),
+      }),
+    );
+  }
+
+  Future<void> _deleteImage(String productId, String imageUrl) async {
+    final imageId = imageUrl.split('/').last;
+    await ApiClient.instance.dio.delete<void>(
+      '${ApiClient.instance.merchantPath}/products/$productId/images/$imageId',
+    );
   }
 
   bool deleteProduct(String id) {
     final product = products.firstWhereOrNull((item) => item.id == id);
     if (product == null || product.quantity > 0) return false;
     products.remove(product);
+    unawaited(_archiveProduct(id));
     return true;
+  }
+
+  Future<void> _archiveProduct(String id) async {
+    try {
+      await ApiClient.instance.dio.delete<void>(
+        '${ApiClient.instance.merchantPath}/products/$id',
+      );
+      await Get.find<RemoteDataController>().loadFromServer();
+    } on DioException catch (e) {
+      Get.snackbar('Produit non supprimé', _detail(e));
+      await Get.find<RemoteDataController>().loadFromServer();
+    }
   }
 
   bool adjustProductStock(String id, int quantityDelta) {
@@ -121,7 +303,29 @@ class ProductsController extends GetxController {
       return false;
     }
     categories.add(normalized);
+    unawaited(_createCategory(normalized));
     return true;
+  }
+
+  Future<void> _createCategory(String name) async {
+    try {
+      final response = await ApiClient.instance.dio.post<Map<String, dynamic>>(
+        '${ApiClient.instance.merchantPath}/categories',
+        data: {'name': name},
+      );
+      Get.find<RemoteDataController>().categoryIds[name] = response.data!['id']
+          .toString();
+    } on DioException catch (e) {
+      if (e.response == null) {
+        final id = await Get.find<OfflineSyncService>().enqueue(
+          'category.create', {'name': name},
+        );
+        Get.find<RemoteDataController>().categoryIds[name] = id;
+        return;
+      }
+      Get.snackbar('Catégorie non synchronisée', _detail(e));
+      await Get.find<RemoteDataController>().loadFromServer();
+    }
   }
 
   bool renameCategory(String currentName, String newName) {
@@ -145,7 +349,28 @@ class ProductsController extends GetxController {
     if (selectedCategory.value == currentName) {
       selectedCategory.value = normalized;
     }
+    unawaited(_renameRemoteCategory(currentName, normalized));
     return true;
+  }
+
+  Future<void> _renameRemoteCategory(String oldName, String newName) async {
+    final remote = Get.find<RemoteDataController>();
+    final id = remote.categoryIds[oldName];
+    try {
+      if (id == null) throw StateError('Catégorie introuvable sur le serveur.');
+      await ApiClient.instance.dio.patch<void>(
+        '${ApiClient.instance.merchantPath}/categories/$id',
+        data: {'name': newName},
+      );
+      remote.categoryIds.remove(oldName);
+      remote.categoryIds[newName] = id;
+    } on DioException catch (e) {
+      Get.snackbar('Catégorie non modifiée', _detail(e));
+      await remote.loadFromServer();
+    } catch (e) {
+      Get.snackbar('Catégorie non modifiée', e.toString());
+      await remote.loadFromServer();
+    }
   }
 
   bool deleteCategory(String name) {
@@ -157,6 +382,35 @@ class ProductsController extends GetxController {
     if (selectedCategory.value == name) {
       selectedCategory.value = 'Toutes les catégories';
     }
+    if (removed) unawaited(_deleteRemoteCategory(name));
     return removed;
   }
+
+  Future<void> _deleteRemoteCategory(String name) async {
+    final remote = Get.find<RemoteDataController>();
+    final id = remote.categoryIds[name];
+    try {
+      if (id == null) throw StateError('Catégorie introuvable sur le serveur.');
+      await ApiClient.instance.dio.delete<void>(
+        '${ApiClient.instance.merchantPath}/categories/$id',
+      );
+      remote.categoryIds.remove(name);
+    } on DioException catch (e) {
+      Get.snackbar('Catégorie non supprimée', _detail(e));
+      await remote.loadFromServer();
+    } catch (e) {
+      Get.snackbar('Catégorie non supprimée', e.toString());
+      await remote.loadFromServer();
+    }
+  }
+
+  static String _detail(DioException error) {
+    final data = error.response?.data;
+    return data is Map && data['detail'] != null
+        ? data['detail'].toString()
+        : error.message ?? 'Vérifiez la connexion au serveur.';
+  }
+
+  static int _asInt(dynamic value) =>
+      (num.tryParse(value.toString()) ?? 0).round();
 }

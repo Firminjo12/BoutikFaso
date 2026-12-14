@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import '../../../core/navigation/app_navigation.dart';
 import '../../../core/routes/app_routes.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/section_card.dart';
 import '../controllers/products_controller.dart';
@@ -47,6 +48,7 @@ class ProductsView extends GetView<ProductsController> {
                       else if (constraints.maxWidth >= 820)
                         _ProductTable(
                           products: filteredProducts,
+                          onOpen: _openProduct,
                           onEdit: _editProduct,
                           onDelete: _deleteProduct,
                         )
@@ -56,6 +58,7 @@ class ProductsView extends GetView<ProductsController> {
                             for (final product in filteredProducts)
                               _ProductCard(
                                 product: product,
+                                onOpen: () => _openProduct(product),
                                 onEdit: () => _editProduct(product),
                                 onDelete: () => _deleteProduct(product),
                               ),
@@ -90,6 +93,9 @@ class ProductsView extends GetView<ProductsController> {
     controller.saveProduct(updated);
     Get.snackbar('Produit modifié', 'Les informations ont été mises à jour.');
   }
+
+  void _openProduct(Product product) =>
+      Get.toNamed<void>(AppRoutes.productDetails, arguments: product);
 
   Future<void> _deleteProduct(Product product) async {
     if (product.quantity > 0) {
@@ -397,11 +403,13 @@ class _ProductFilters extends StatelessWidget {
 class _ProductTable extends StatelessWidget {
   const _ProductTable({
     required this.products,
+    required this.onOpen,
     required this.onEdit,
     required this.onDelete,
   });
 
   final List<Product> products;
+  final ValueChanged<Product> onOpen;
   final ValueChanged<Product> onEdit;
   final ValueChanged<Product> onDelete;
 
@@ -436,6 +444,7 @@ class _ProductTable extends StatelessWidget {
                             borderRadius: BorderRadius.circular(8),
                             child: ProductImage(
                               imagePath: product.imagePath,
+                              imageBytes: product.imageBytes,
                               placeholder: const ColoredBox(
                                 color: Color(0xFFF0F4F1),
                                 child: Icon(
@@ -468,6 +477,7 @@ class _ProductTable extends StatelessWidget {
                       ],
                     ),
                   ),
+                  onTap: () => onOpen(product),
                 ),
                 DataCell(Text(product.category)),
                 DataCell(Text(_formatPrice(product.purchasePrice))),
@@ -507,11 +517,13 @@ class _ProductTable extends StatelessWidget {
 class _ProductCard extends StatelessWidget {
   const _ProductCard({
     required this.product,
+    required this.onOpen,
     required this.onEdit,
     required this.onDelete,
   });
 
   final Product product;
+  final VoidCallback onOpen;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
 
@@ -519,74 +531,79 @@ class _ProductCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
-      child: Padding(
-        padding: const EdgeInsets.all(15),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: SizedBox(
-                    width: 42,
-                    height: 42,
-                    child: ProductImage(
-                      imagePath: product.imagePath,
-                      placeholder: Container(
-                        color: AppColors.surfaceTint,
-                        child: const Icon(
-                          Icons.inventory_2_outlined,
-                          color: AppColors.primary,
+      child: InkWell(
+        onTap: onOpen,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.all(15),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: SizedBox(
+                      width: 42,
+                      height: 42,
+                      child: ProductImage(
+                        imagePath: product.imagePath,
+                        imageBytes: product.imageBytes,
+                        placeholder: Container(
+                          color: AppColors.surfaceTint,
+                          child: const Icon(
+                            Icons.inventory_2_outlined,
+                            color: AppColors.primary,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        product.name,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      Text(
-                        product.category,
-                        style: Theme.of(context).textTheme.bodyMedium,
-                      ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          product.name,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        Text(
+                          product.category,
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ],
+                    ),
+                  ),
+                  PopupMenuButton<String>(
+                    onSelected: (value) =>
+                        value == 'edit' ? onEdit() : onDelete(),
+                    itemBuilder: (context) => const [
+                      PopupMenuItem(value: 'edit', child: Text('Modifier')),
+                      PopupMenuItem(value: 'delete', child: Text('Supprimer')),
                     ],
                   ),
-                ),
-                PopupMenuButton<String>(
-                  onSelected: (value) =>
-                      value == 'edit' ? onEdit() : onDelete(),
-                  itemBuilder: (context) => const [
-                    PopupMenuItem(value: 'edit', child: Text('Modifier')),
-                    PopupMenuItem(value: 'delete', child: Text('Supprimer')),
-                  ],
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 18,
-              runSpacing: 8,
-              children: [
-                _ProductValue(
-                  label: 'Vente',
-                  value: _formatPrice(product.salePrice),
-                ),
-                _ProductValue(
-                  label: 'Achat',
-                  value: _formatPrice(product.purchasePrice),
-                ),
-                _ProductValue(label: 'Stock', value: '${product.quantity}'),
-                _StockBadge(status: product.stockStatus),
-              ],
-            ),
-          ],
+                ],
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 18,
+                runSpacing: 8,
+                children: [
+                  _ProductValue(
+                    label: 'Vente',
+                    value: _formatPrice(product.salePrice),
+                  ),
+                  _ProductValue(
+                    label: 'Achat',
+                    value: _formatPrice(product.purchasePrice),
+                  ),
+                  _ProductValue(label: 'Stock', value: '${product.quantity}'),
+                  _StockBadge(status: product.stockStatus),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -682,12 +699,4 @@ class _EmptyProducts extends StatelessWidget {
   }
 }
 
-String _formatPrice(int value) {
-  final digits = value.toString();
-  final result = StringBuffer();
-  for (var i = 0; i < digits.length; i++) {
-    if (i > 0 && (digits.length - i) % 3 == 0) result.write(' ');
-    result.write(digits[i]);
-  }
-  return '${result.toString()} F';
-}
+String _formatPrice(int value) => formatFcfa(value);

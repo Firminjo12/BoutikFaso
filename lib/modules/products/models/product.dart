@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 enum ProductStockStatus { available, low, outOfStock }
 
 class Product {
@@ -12,6 +14,8 @@ class Product {
     this.sku = '',
     this.description = '',
     this.imagePath,
+    this.imageBytes,
+    this.imageFilename,
   });
 
   final String id;
@@ -24,6 +28,8 @@ class Product {
   final String sku;
   final String description;
   final String? imagePath;
+  final Uint8List? imageBytes;
+  final String? imageFilename;
 
   ProductStockStatus get stockStatus {
     if (quantity == 0) return ProductStockStatus.outOfStock;
@@ -43,6 +49,8 @@ class Product {
     String? description,
     String? imagePath,
     bool clearImage = false,
+    Uint8List? imageBytes,
+    String? imageFilename,
   }) => Product(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -54,5 +62,7 @@ class Product {
     sku: sku ?? this.sku,
     description: description ?? this.description,
     imagePath: clearImage ? null : imagePath ?? this.imagePath,
+    imageBytes: clearImage ? null : imageBytes ?? this.imageBytes,
+    imageFilename: clearImage ? null : imageFilename ?? this.imageFilename,
   );
 }

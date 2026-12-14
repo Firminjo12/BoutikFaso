@@ -39,10 +39,12 @@ class CartController extends GetxController {
   List<Product> get filteredProducts {
     final query = searchQuery.value.trim().toLowerCase();
     return productsController.products.where((product) {
-      final matchesQuery = query.isEmpty ||
+      final matchesQuery =
+          query.isEmpty ||
           product.name.toLowerCase().contains(query) ||
           product.sku.toLowerCase().contains(query);
-      final matchesCategory = selectedCategory.value == 'Toutes' ||
+      final matchesCategory =
+          selectedCategory.value == 'Toutes' ||
           product.category == selectedCategory.value;
       return matchesQuery && matchesCategory;
     }).toList();
@@ -52,12 +54,15 @@ class CartController extends GetxController {
     final result = <CartLine>[];
     for (final product in productsController.products) {
       final quantity = quantities[product.id] ?? 0;
-      if (quantity > 0) result.add(CartLine(product: product, quantity: quantity));
+      if (quantity > 0) {
+        result.add(CartLine(product: product, quantity: quantity));
+      }
     }
     return result;
   }
 
-  int get itemCount => quantities.values.fold(0, (sum, quantity) => sum + quantity);
+  int get itemCount =>
+      quantities.values.fold(0, (sum, quantity) => sum + quantity);
   int get total => lines.fold(0, (sum, line) => sum + line.total);
 
   bool addProduct(Product product) {
@@ -68,8 +73,9 @@ class CartController extends GetxController {
   }
 
   bool increase(String productId) {
-    final product = productsController.products
-        .firstWhereOrNull((item) => item.id == productId);
+    final product = productsController.products.firstWhereOrNull(
+      (item) => item.id == productId,
+    );
     if (product == null) return false;
     final current = quantities[productId] ?? 0;
     if (current >= product.quantity) return false;

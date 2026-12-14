@@ -1,0 +1,172 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+class ApiClient {
+  ApiClient._() {
+    dio = Dio(
+      BaseOptions(
+        baseUrl: '${_baseUrl.replaceFirst(RegExp(r'/$'), '')}/api/v1',
+        connectTimeout: const Duration(seconds: 12),
+        receiveTimeout: const Duration(seconds: 20),
+        sendTimeout: const Duration(seconds: 20),
+        headers: {'Accept': 'application/json'},
+      ),
+    );
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) async {
+          final token = await storage.read(key: _accessKey);
+          if (token != null && token.isNotEmpty) {
+            options.headers['Authorization'] = 'Bearer $token';
+          }
+          handler.next(options);
+        },
+        onError: (error, handler) async {
+          final request = error.requestOptions;
+          final refresh = await storage.read(key: _refreshKey);
+          if (error.response?.statusCode != 401 ||
+              refresh == null ||
+              request.extra['didRefresh'] == true ||
+              request.path.endsWith('/auth/refresh') ||
+              request.path.endsWith('/auth/login')) {
+            handler.next(error);
+            return;
+          }
+          try {
+            final token = await storage.read(key: _accessKey);
+            final sent = request.headers['Authorization'];
+            if (token != null && sent != 'Bearer $token') {
+              // Un autre appel a déjà renouvelé la session : on rejoue
+              // simplement la requête avec le jeton courant.
+              request.extra['didRefresh'] = true;
+              final retried = await dio.fetch<dynamic>(request);
+              handler.resolve(retried);
+              return;
+            }
+            final refreshed = await _refreshSession(refresh);
+            if (!refreshed) {
+              handler.next(error);
+              return;
+            }
+            request.extra['didRefresh'] = true;
+            final retried = await dio.fetch<dynamic>(request);
+            handler.resolve(retried);
+          } on DioException catch (retryError) {
+            handler.next(retryError);
+          }
+        },
+      ),
+    );
+  }
+
+  static const _accessKey = 'boutik_faso.access_token';
+  static const _refreshKey = 'boutik_faso.refresh_token';
+  static const _merchantKey = 'boutik_faso.active_merchant';
+  static const _accountKey = 'boutik_faso.account_id';
+  static const _storage = FlutterSecureStorage();
+  static final ApiClient instance = ApiClient._();
+  final FlutterSecureStorage storage = _storage;
+  late final Dio dio;
+  Future<bool>? _refreshInFlight;
+
+  static String get _baseUrl {
+    const configured = String.fromEnvironment('API_BASE_URL');
+    if (configured.isNotEmpty) return configured;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      return 'http://10.0.2.2:8000';
+    }
+    return 'http://127.0.0.1:8000';
+  }
+
+  static String get baseUrl => _baseUrl;
+
+  Future<void> saveTokens(Map<String, dynamic> response) async {
+    final access = response['access_token'] as String?;
+    final refresh = response['refresh_token'] as String?;
+    if (access == null || refresh == null) {
+      throw const FormatException('Réponse de session invalide.');
+    }
+    await storage.write(key: _accessKey, value: access);
+    await storage.write(key: _refreshKey, value: refresh);
+    final merchantId = response['active_merchant_id']?.toString();
+    if (merchantId != null) {
+      await storage.write(key: _merchantKey, value: merchantId);
+    } else {
+      await storage.delete(key: _merchantKey);
+    }
+  }
+
+  Future<String?> get merchantId => storage.read(key: _merchantKey);
+  Future<String?> get accountId => storage.read(key: _accountKey);
+  Future<String?> get accessToken => storage.read(key: _accessKey);
+
+  /// Renouvelle la session une seule fois même si plusieurs requêtes
+  /// reçoivent un 401 en même temps.
+  Future<bool> _refreshSession(String refreshToken) {
+    final pending = _refreshInFlight;
+    if (pending != null) return pending;
+    final future = _performRefresh(refreshToken);
+    _refreshInFlight = future;
+    return future.whenComplete(() {
+      if (identical(_refreshInFlight, future)) _refreshInFlight = null;
+    });
+  }
+
+  Future<bool> _performRefresh(
+    String refreshToken, {
+    bool retryOnRotated = true,
+  }) async {
+    try {
+      final response = await dio.post<Map<String, dynamic>>(
+        '/auth/refresh',
+        data: {'refresh_token': refreshToken},
+        options: Options(extra: {'skipAuth': true}),
+      );
+      await saveTokens(response.data!);
+      return true;
+    } on DioException catch (error) {
+      final status = error.response?.statusCode;
+      if (status == 401 || status == 403) {
+        // Un autre processus a peut-être déjà fait tourner le jeton.
+        final current = await storage.read(key: _refreshKey);
+        if (retryOnRotated &&
+            current != null &&
+            current.isNotEmpty &&
+            current != refreshToken) {
+          return _performRefresh(current, retryOnRotated: false);
+        }
+        await clearSession();
+      }
+      return false;
+    }
+  }
+
+  Future<void> setMerchantId(String id) =>
+      storage.write(key: _merchantKey, value: id);
+
+  Future<void> setAccountId(String id) =>
+      storage.write(key: _accountKey, value: id);
+
+  Future<void> clearSession() async {
+    _activeMerchantId = null;
+    await storage.delete(key: _accessKey);
+    await storage.delete(key: _refreshKey);
+    await storage.delete(key: _merchantKey);
+    await storage.delete(key: _accountKey);
+  }
+
+  String get merchantPath {
+    final id = _activeMerchantId;
+    if (id == null) throw StateError('Aucune boutique active.');
+    return '/merchants/$id';
+  }
+
+  String? _activeMerchantId;
+
+  Future<void> loadMerchantId() async {
+    _activeMerchantId = await merchantId;
+  }
+
+  void selectMerchant(String id) => _activeMerchantId = id;
+}

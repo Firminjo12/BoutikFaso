@@ -2,11 +2,11 @@ enum PaymentMethod { cash, orangeMoney, moovMoney, credit }
 
 extension PaymentMethodLabel on PaymentMethod {
   String get label => switch (this) {
-        PaymentMethod.cash => 'Espèces',
-        PaymentMethod.orangeMoney => 'Orange Money',
-        PaymentMethod.moovMoney => 'Moov Money',
-        PaymentMethod.credit => 'Crédit client',
-      };
+    PaymentMethod.cash => 'Espèces',
+    PaymentMethod.orangeMoney => 'Orange Money',
+    PaymentMethod.moovMoney => 'Moov Money',
+    PaymentMethod.credit => 'Crédit client',
+  };
 }
 
 class SaleLine {
@@ -37,6 +37,7 @@ class Sale {
     required this.total,
     this.clientId,
     this.clientName,
+    this.amountReceived,
   });
 
   final String receiptNumber;
@@ -46,13 +47,31 @@ class Sale {
   final int total;
   final String? clientId;
   final String? clientName;
+  final int? amountReceived;
+  int? get changeDue => amountReceived == null ? null : amountReceived! - total;
+
+  Sale copyWith({int? amountReceived}) => Sale(
+    receiptNumber: receiptNumber,
+    date: date,
+    paymentMethod: paymentMethod,
+    lines: lines,
+    total: total,
+    clientId: clientId,
+    clientName: clientName,
+    amountReceived: amountReceived ?? this.amountReceived,
+  );
 
   int get itemCount => lines.fold(0, (sum, line) => sum + line.quantity);
 }
 
 class CheckoutPayment {
-  const CheckoutPayment({required this.method, this.clientId});
+  const CheckoutPayment({
+    required this.method,
+    this.clientId,
+    this.amountReceived,
+  });
 
   final PaymentMethod method;
   final String? clientId;
+  final int? amountReceived;
 }

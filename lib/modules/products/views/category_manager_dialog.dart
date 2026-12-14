@@ -37,8 +37,10 @@ class _CategoryManagerDialogState extends State<CategoryManagerDialog> {
               Row(
                 children: [
                   Expanded(
-                    child: Text('Gérer les catégories',
-                        style: Theme.of(context).textTheme.titleLarge),
+                    child: Text(
+                      'Gérer les catégories',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
                   ),
                   IconButton(
                     tooltip: 'Fermer',
@@ -75,7 +77,8 @@ class _CategoryManagerDialogState extends State<CategoryManagerDialog> {
                   () => ListView.separated(
                     shrinkWrap: true,
                     itemCount: _productsController.categories.length,
-                    separatorBuilder: (context, index) => const Divider(height: 1),
+                    separatorBuilder: (context, index) =>
+                        const Divider(height: 1),
                     itemBuilder: (context, index) {
                       final category = _productsController.categories[index];
                       final productCount = _productsController.products
@@ -83,8 +86,10 @@ class _CategoryManagerDialogState extends State<CategoryManagerDialog> {
                           .length;
                       return ListTile(
                         contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.folder_outlined,
-                            color: AppColors.primary),
+                        leading: const Icon(
+                          Icons.folder_outlined,
+                          color: AppColors.primary,
+                        ),
                         title: Text(category),
                         subtitle: Text('$productCount produit(s)'),
                         trailing: Wrap(
@@ -98,8 +103,11 @@ class _CategoryManagerDialogState extends State<CategoryManagerDialog> {
                             IconButton(
                               tooltip: 'Supprimer',
                               onPressed: () => _deleteCategory(category),
-                              icon: const Icon(Icons.delete_outline,
-                                  size: 19, color: AppColors.error),
+                              icon: const Icon(
+                                Icons.delete_outline,
+                                size: 19,
+                                color: AppColors.error,
+                              ),
                             ),
                           ],
                         ),
@@ -117,7 +125,10 @@ class _CategoryManagerDialogState extends State<CategoryManagerDialog> {
 
   void _addCategory() {
     if (!_productsController.addCategory(_nameController.text)) {
-      Get.snackbar('Catégorie non ajoutée', 'Vérifiez le nom ou choisissez-en un autre.');
+      Get.snackbar(
+        'Catégorie non ajoutée',
+        'Vérifiez le nom ou choisissez-en un autre.',
+      );
       return;
     }
     _nameController.clear();
@@ -149,7 +160,10 @@ class _CategoryManagerDialogState extends State<CategoryManagerDialog> {
     textController.dispose();
     if (newName == null) return;
     if (!_productsController.renameCategory(category, newName)) {
-      Get.snackbar('Nom non modifié', 'Ce nom de catégorie est vide ou déjà utilisé.');
+      Get.snackbar(
+        'Nom non modifié',
+        'Ce nom de catégorie est vide ou déjà utilisé.',
+      );
     }
   }
 
@@ -158,8 +172,9 @@ class _CategoryManagerDialogState extends State<CategoryManagerDialog> {
       Get.snackbar('Suppression impossible', 'Gardez au moins une catégorie.');
       return;
     }
-    final inUse = _productsController.products
-        .any((product) => product.category == category);
+    final inUse = _productsController.products.any(
+      (product) => product.category == category,
+    );
     if (inUse) {
       Get.snackbar(
         'Catégorie utilisée',

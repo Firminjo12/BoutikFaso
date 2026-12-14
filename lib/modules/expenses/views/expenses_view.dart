@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
 import '../../../core/navigation/app_navigation.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
 import '../controllers/expenses_controller.dart';
 import '../models/expense.dart';
 
@@ -210,6 +212,7 @@ class ExpensesView extends GetView<ExpensesController> {
                   TextField(
                     controller: amount,
                     keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     decoration: const InputDecoration(
                       labelText: 'Montant (F CFA)',
                     ),
@@ -415,7 +418,5 @@ class _MetricCard extends StatelessWidget {
   );
 }
 
-String _money(int value) =>
-    '${value.toString().replaceAllMapped(RegExp(r'(?=(\d{3})+$)'), (_) => ' ')} F';
-String _date(DateTime value) =>
-    '${value.day.toString().padLeft(2, '0')}/${value.month.toString().padLeft(2, '0')}/${value.year}';
+String _money(int value) => formatFcfa(value);
+String _date(DateTime value) => formatDate(value);

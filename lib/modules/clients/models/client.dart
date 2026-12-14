@@ -25,16 +25,15 @@ class Client {
     int? totalPurchases,
     int? outstandingBalance,
     DateTime? lastActivity,
-  }) =>
-      Client(
-        id: id ?? this.id,
-        name: name ?? this.name,
-        phone: phone ?? this.phone,
-        address: address ?? this.address,
-        totalPurchases: totalPurchases ?? this.totalPurchases,
-        outstandingBalance: outstandingBalance ?? this.outstandingBalance,
-        lastActivity: lastActivity ?? this.lastActivity,
-      );
+  }) => Client(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    phone: phone ?? this.phone,
+    address: address ?? this.address,
+    totalPurchases: totalPurchases ?? this.totalPurchases,
+    outstandingBalance: outstandingBalance ?? this.outstandingBalance,
+    lastActivity: lastActivity ?? this.lastActivity,
+  );
 }
 
 enum ClientTransactionType { creditSale, repayment, paidSale }

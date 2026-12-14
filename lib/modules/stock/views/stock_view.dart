@@ -3,6 +3,7 @@ import 'package:get/get.dart';
 
 import '../../../core/navigation/app_navigation.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/section_card.dart';
 import '../../products/models/product.dart';
@@ -155,16 +156,16 @@ class _StockMetrics extends StatelessWidget {
         _MetricCard(
           width: cardWidth,
           compact: isMobile,
-          label: 'Entrées',
-          value: '+${controller.entryUnits}',
+          label: 'Entrées du jour',
+          value: '+${controller.todayEntryUnits}',
           icon: Icons.call_received_rounded,
           color: AppColors.success,
         ),
         _MetricCard(
           width: cardWidth,
           compact: isMobile,
-          label: 'Sorties',
-          value: '−${controller.exitUnits}',
+          label: 'Sorties du jour',
+          value: '−${controller.todayExitUnits}',
           icon: Icons.call_made_rounded,
           color: AppColors.primary,
         ),
@@ -511,8 +512,5 @@ class _EmptyMovements extends StatelessWidget {
   }
 }
 
-String _formatDate(DateTime date) {
-  String twoDigits(int value) => value.toString().padLeft(2, '0');
-  return '${twoDigits(date.day)}/${twoDigits(date.month)}/${date.year} · '
-      '${twoDigits(date.hour)}:${twoDigits(date.minute)}';
-}
+String _formatDate(DateTime date) =>
+    '${formatDate(date)} · ${formatTime(date)}';

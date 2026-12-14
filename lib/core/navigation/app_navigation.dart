@@ -4,7 +4,9 @@ import 'package:get/get.dart';
 import '../routes/app_routes.dart';
 import '../theme/app_theme.dart';
 import '../widgets/section_card.dart';
-import '../workspace/merchant_workspace_controller.dart';
+import '../api/remote_data_controller.dart';
+import '../api/offline_sync_service.dart';
+import '../../modules/notifications/controllers/notifications_controller.dart';
 import 'navigation_item.dart';
 
 class AppShell extends StatelessWidget {
@@ -14,8 +16,8 @@ class AppShell extends StatelessWidget {
   final Widget child;
 
   static const _desktopItems = <NavigationItem>[
-    NavigationItem('Tableau de bord', Icons.dashboard_outlined, AppRoutes.home),
-    NavigationItem('Ventes / Caisse', Icons.point_of_sale_outlined, '/sales'),
+    NavigationItem('Tableau de bord', Icons.dashboard_outlined, '/dashboard'),
+    NavigationItem('Caisse', Icons.point_of_sale_outlined, '/sales'),
     NavigationItem('Produits', Icons.inventory_2_outlined, '/products'),
     NavigationItem('Stock', Icons.warehouse_outlined, '/stock'),
     NavigationItem('Clients', Icons.people_outline, '/clients'),
@@ -26,10 +28,11 @@ class AppShell extends StatelessWidget {
   ];
 
   static const _mobileItems = <NavigationItem>[
-    NavigationItem('Accueil', Icons.home_outlined, AppRoutes.home),
-    NavigationItem('Caisse', Icons.point_of_sale_outlined, '/sales'),
+    NavigationItem('Accueil', Icons.home_outlined, '/dashboard'),
     NavigationItem('Stock', Icons.warehouse_outlined, '/stock'),
-    NavigationItem('Panier', Icons.shopping_basket_outlined, '/basket'),
+    NavigationItem('Caisse', Icons.point_of_sale_outlined, '/sales'),
+    NavigationItem('Dettes', Icons.account_balance_wallet_outlined, '/debts'),
+    NavigationItem('Menu', Icons.menu_rounded, '/menu'),
   ];
 
   @override
@@ -65,16 +68,31 @@ class AppShell extends StatelessWidget {
     final selectedIndex = _mobileItems.indexWhere(
       (item) => item.route == currentRoute,
     );
+    final mobileItem = _mobileItems.firstWhereOrNull(
+      (item) => item.route == currentRoute,
+    );
+    final isMobileTab = mobileItem != null;
 
     return Scaffold(
       appBar: AppBar(
-        title: const _Brand(),
+        automaticallyImplyLeading: false,
+        leading: isMobileTab
+            ? null
+            : IconButton(
+                tooltip: 'Retour',
+                onPressed: () {
+                  if (Get.key.currentState?.canPop() ?? false) {
+                    Get.back<void>();
+                  } else {
+                    Get.offAllNamed<void>(AppRoutes.menu);
+                  }
+                },
+                icon: const Icon(Icons.arrow_back),
+              ),
+        title: Text(isMobileTab ? mobileItem.label : title),
         actions: [
-          IconButton(
-            tooltip: 'Notifications',
-            onPressed: () {},
-            icon: const Icon(Icons.notifications_none_rounded),
-          ),
+          const _SyncIndicator(compact: true),
+          const _NotificationBell(),
           const Padding(
             padding: EdgeInsets.only(right: 16),
             child: _MerchantMenu(),
@@ -82,19 +100,120 @@ class AppShell extends StatelessWidget {
         ],
       ),
       body: child,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: selectedIndex < 0 ? 0 : selectedIndex,
-        onDestinationSelected: (index) => _navigate(_mobileItems[index]),
-        destinations: [
-          for (final item in _mobileItems)
-            NavigationDestination(
-              icon: Icon(item.icon),
-              selectedIcon: Icon(item.icon, color: AppColors.primary),
-              label: item.label,
-            ),
-        ],
-      ),
+      bottomNavigationBar: isMobileTab
+          ? NavigationBar(
+              selectedIndex: selectedIndex < 0 ? 0 : selectedIndex,
+              onDestinationSelected: (index) => _navigate(_mobileItems[index]),
+              destinations: [
+                for (final item in _mobileItems)
+                  NavigationDestination(
+                    icon: Icon(item.icon),
+                    selectedIcon: Icon(item.icon, color: AppColors.primary),
+                    label: item.label,
+                  ),
+              ],
+            )
+          : null,
     );
+  }
+}
+
+class _SyncIndicator extends StatelessWidget {
+  const _SyncIndicator({this.compact = false});
+
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!Get.isRegistered<OfflineSyncService>()) return const SizedBox.shrink();
+    final sync = Get.find<OfflineSyncService>();
+    return Obx(() {
+      final waiting = sync.pendingCount.value;
+      final failed = sync.lastError.value.isNotEmpty;
+      final blocked = sync.conflicts.value;
+      final label = blocked > 0
+          ? '$blocked à résoudre'
+          : waiting > 0
+          ? '$waiting en attente'
+          : sync.syncing.value
+          ? 'Synchronisation'
+          : 'Synchronisé';
+      final color = failed || blocked > 0
+          ? Theme.of(context).colorScheme.error
+          : waiting > 0 || sync.syncing.value
+          ? Theme.of(context).colorScheme.tertiary
+          : Theme.of(context).colorScheme.primary;
+      final tooltipMessage = sync.lastError.value.isNotEmpty
+          ? sync.lastError.value
+          : blocked > 0
+          ? 'Certaines opérations nécessitent une résolution.'
+          : 'Voir l’état de synchronisation.';
+      void openSync() {
+        if (Get.currentRoute == AppRoutes.sync) {
+          if (blocked > 0) {
+            sync.retryBlocked();
+          } else {
+            sync.syncNow();
+          }
+        } else {
+          Get.toNamed<void>(AppRoutes.sync);
+        }
+      }
+
+      if (compact) {
+        return IconButton(
+          tooltip: tooltipMessage,
+          onPressed: openSync,
+          icon: Icon(
+            failed ? Icons.cloud_off : Icons.cloud_done_outlined,
+            color: color,
+            size: 20,
+          ),
+        );
+      }
+      return Tooltip(
+        message: tooltipMessage,
+        child: TextButton.icon(
+          onPressed: openSync,
+          icon: Icon(
+            failed ? Icons.cloud_off : Icons.cloud_done_outlined,
+            color: color,
+            size: 18,
+          ),
+          label: Text(label, style: TextStyle(color: color, fontSize: 12)),
+        ),
+      );
+    });
+  }
+}
+
+class _NotificationBell extends StatelessWidget {
+  const _NotificationBell();
+
+  @override
+  Widget build(BuildContext context) {
+    if (!Get.isRegistered<NotificationsController>()) {
+      return const SizedBox.shrink();
+    }
+    final notifications = Get.find<NotificationsController>();
+    return Obx(() {
+      final unread = notifications.unreadCount;
+      return IconButton(
+        tooltip: unread > 0
+            ? '$unread notification${unread > 1 ? 's' : ''} à lire'
+            : 'Notifications',
+        onPressed: () {
+          if (Get.currentRoute != AppRoutes.notifications) {
+            Get.toNamed<void>(AppRoutes.notifications);
+          }
+        },
+        icon: Badge(
+          isLabelVisible: unread > 0,
+          label: Text(unread > 9 ? '9+' : '$unread'),
+          child: const Icon(Icons.notifications_none_rounded),
+        ),
+      );
+    });
   }
 }
 
@@ -144,11 +263,8 @@ class _DesktopHeader extends StatelessWidget {
             Expanded(
               child: Text(title, style: Theme.of(context).textTheme.titleLarge),
             ),
-            IconButton(
-              tooltip: 'Notifications',
-              onPressed: () {},
-              icon: const Icon(Icons.notifications_none_rounded),
-            ),
+            const _SyncIndicator(),
+            const _NotificationBell(),
             const SizedBox(width: 12),
             const _MerchantMenu(),
           ],
@@ -224,46 +340,40 @@ class _MerchantMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final controller = Get.find<MerchantWorkspaceController>();
+    final controller = Get.find<RemoteDataController>();
     return PopupMenuButton<String>(
       tooltip: 'Changer de commerçant',
       onSelected: (value) async {
-        if (value == 'settings') {
-          Get.offAllNamed<void>(AppRoutes.settings);
-          return;
-        }
         if (value == 'add') {
           final name = await Get.dialog<String>(const _AddWorkspaceDialog());
           if (name == null) return;
-          final id = controller.addWorkspace(name);
-          if (id == null) {
-            Get.snackbar(
-              'Nom déjà utilisé',
-              'Choisissez un autre nom de boutique.',
-            );
-            return;
+          if (await controller.addMerchant(name)) {
+            Get.offAllNamed<void>(AppRoutes.home);
           }
-          controller.switchTo(id);
-          Get.offAllNamed<void>(AppRoutes.home);
           return;
         }
         final id = value.startsWith('switch:') ? value.substring(7) : '';
-        if (controller.switchTo(id)) Get.offAllNamed<void>(AppRoutes.home);
+        if (await controller.switchMerchant(id)) {
+          Get.offAllNamed<void>(AppRoutes.home);
+        }
       },
       itemBuilder: (context) => [
-        for (final workspace in controller.workspaces)
+        for (final membership in controller.merchants)
           PopupMenuItem<String>(
-            value: 'switch:${workspace.id}',
+            value: 'switch:${membership['merchant']['id']}',
             child: Row(
               children: [
                 Icon(
-                  workspace.id == controller.activeWorkspaceId.value
+                  membership['merchant']['id'].toString() ==
+                          controller.activeMerchantId.value
                       ? Icons.check_circle
                       : Icons.store_outlined,
                   size: 18,
                 ),
                 const SizedBox(width: 10),
-                Flexible(child: Text(workspace.name)),
+                Flexible(
+                  child: Text(membership['merchant']['name'].toString()),
+                ),
               ],
             ),
           ),
@@ -278,20 +388,9 @@ class _MerchantMenu extends StatelessWidget {
             ],
           ),
         ),
-        const PopupMenuDivider(),
-        const PopupMenuItem<String>(
-          value: 'settings',
-          child: Row(
-            children: [
-              Icon(Icons.settings_outlined, size: 18),
-              SizedBox(width: 10),
-              Text('Paramètres'),
-            ],
-          ),
-        ),
       ],
       child: Obx(() {
-        final name = controller.activeWorkspace.name;
+        final name = controller.activeMerchantName.value;
         final initials = name
             .split(RegExp(r'\s+'))
             .where((part) => part.isNotEmpty)
@@ -357,15 +456,17 @@ class _StoreCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const SectionCard(
-      title: 'Mode sans backend',
-      subtitle: 'Les fonctionnalités arrivent au fil du planning.',
-      child: Row(
-        children: [
-          Icon(Icons.cloud_off_outlined, size: 17, color: AppColors.primary),
-          SizedBox(width: 8),
-          Text('Backend désactivé'),
-        ],
+    return Obx(
+      () => SectionCard(
+        title: 'Boutique connectée',
+        subtitle: Get.find<RemoteDataController>().activeMerchantName.value,
+        child: const Row(
+          children: [
+            Icon(Icons.cloud_done_outlined, size: 17, color: AppColors.primary),
+            SizedBox(width: 8),
+            Text('Données sur le serveur'),
+          ],
+        ),
       ),
     );
   }

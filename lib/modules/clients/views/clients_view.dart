@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
 import '../../../core/navigation/app_navigation.dart';
 import '../../../core/routes/app_routes.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/section_card.dart';
 import '../controllers/clients_controller.dart';
 import '../models/client.dart';
@@ -38,22 +40,24 @@ class ClientsView extends GetView<ClientsController> {
                 ],
               ),
               const SizedBox(height: 14),
-              Row(
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
                 children: [
-                  Expanded(
-                    child: _Metric(
-                      label: 'Clients',
-                      value: '${controller.clients.length}',
-                      icon: Icons.people_outline,
-                    ),
+                  _Metric(
+                    label: 'Clients',
+                    value: '${controller.clients.length}',
+                    icon: Icons.people_outline,
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _Metric(
-                      label: 'Dettes en cours',
-                      value: _money(controller.totalOutstanding),
-                      icon: Icons.account_balance_wallet_outlined,
-                    ),
+                  _Metric(
+                    label: 'À crédit',
+                    value: '${controller.clientsWithDebt} client(s)',
+                    icon: Icons.account_balance_wallet_outlined,
+                  ),
+                  _Metric(
+                    label: 'Dettes en cours',
+                    value: _money(controller.totalOutstanding),
+                    icon: Icons.payments_outlined,
                   ),
                 ],
               ),
@@ -305,77 +309,135 @@ class DebtsView extends GetView<ClientsController> {
   Widget build(BuildContext context) => AppShell(
     title: 'Dettes',
     child: Obx(() {
-      final debtors = controller.clients
-          .where((client) => client.outstandingBalance > 0)
-          .toList();
+      final debtors = controller.filteredDebtors;
       return ListView(
         padding: const EdgeInsets.all(20),
         children: [
           Text(
-            'Carnet des dettes',
+            'Le carnet qui n’oublie rien.',
             style: Theme.of(context).textTheme.headlineSmall,
           ),
+          const SizedBox(height: 4),
+          const Text(
+            'Suivez les crédits et les remboursements de vos clients.',
+          ),
           const SizedBox(height: 14),
+          SectionCard(
+            title: 'Total à recouvrer',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _money(controller.totalOutstanding),
+                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                    color: AppColors.primary,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${controller.clientsWithDebt} client(s) ont une dette en cours.',
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
           Wrap(
             spacing: 12,
             runSpacing: 12,
             children: [
               _Metric(
-                label: 'Total des dettes',
-                value: _money(controller.totalOutstanding),
-                icon: Icons.account_balance_wallet_outlined,
-              ),
-              _Metric(
-                label: 'Clients endettés',
-                value: '${controller.clientsWithDebt}',
-                icon: Icons.people_outline,
-              ),
-              _Metric(
-                label: 'Remboursements aujourd’hui',
-                value: _money(controller.repaymentsToday),
+                label: 'Montant recouvré',
+                value: _money(controller.totalRepaid),
                 icon: Icons.payments_outlined,
+              ),
+              _Metric(
+                label: 'Remboursé aujourd’hui',
+                value: _money(controller.repaymentsToday),
+                icon: Icons.today_outlined,
               ),
             ],
           ),
           const SizedBox(height: 18),
           Text(
-            'Soldes à recouvrer',
+            'Rechercher un client',
             style: Theme.of(context).textTheme.titleLarge,
           ),
           const SizedBox(height: 10),
+          TextField(
+            onChanged: (value) => controller.debtSearchQuery.value = value,
+            decoration: const InputDecoration(
+              prefixIcon: Icon(Icons.search),
+              hintText: 'Nom ou téléphone',
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            'Soldes à recouvrer',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
           if (debtors.isEmpty)
             const Card(
               child: Padding(
                 padding: EdgeInsets.all(20),
-                child: Text('Aucune dette en cours.'),
+                child: Text(
+                  'Aucun client endetté ne correspond à la recherche.',
+                ),
               ),
             ),
           for (final client in debtors)
             Card(
-              child: ListTile(
-                leading: CircleAvatar(
-                  child: Text(client.name[0].toUpperCase()),
-                ),
-                title: Text(client.name),
-                subtitle: Text(client.phone),
-                trailing: Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Row(
                   children: [
-                    Text(
-                      _money(client.outstandingBalance),
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.primary,
+                    CircleAvatar(
+                      child: Text(
+                        client.name.isEmpty
+                            ? '?'
+                            : client.name[0].toUpperCase(),
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'Remboursement',
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: InkWell(
+                        onTap: () => Get.to<void>(
+                          () => _ClientDetailPage(clientId: client.id),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                client.name,
+                                style: Theme.of(context).textTheme.titleSmall,
+                              ),
+                              Text(
+                                client.phone,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                _money(client.outstandingBalance),
+                                style: const TextStyle(
+                                  color: AppColors.primary,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    IconButton.filledTonal(
+                      tooltip: 'Enregistrer un remboursement',
                       onPressed: () => _repayment(context, client),
-                      icon: const Icon(Icons.add_circle_outline),
+                      icon: const Icon(Icons.payments_outlined),
                     ),
                   ],
                 ),
-                onTap: () => Get.toNamed<void>(AppRoutes.clients),
               ),
             ),
           const SizedBox(height: 16),
@@ -416,7 +478,7 @@ Future<void> _repayment(BuildContext context, Client client) async {
   final note = TextEditingController();
   var method = 'Espèces';
   final controller = Get.find<ClientsController>();
-  await showDialog<void>(
+  final saved = await showDialog<bool>(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setState) => AlertDialog(
@@ -437,8 +499,10 @@ Future<void> _repayment(BuildContext context, Client client) async {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: false,
                 ),
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 decoration: const InputDecoration(
                   labelText: 'Montant reçu (F CFA)',
+                  prefixIcon: Icon(Icons.payments_outlined),
                 ),
               ),
               const SizedBox(height: 10),
@@ -464,7 +528,15 @@ Future<void> _repayment(BuildContext context, Client client) async {
               TextField(
                 controller: note,
                 decoration: const InputDecoration(
-                  labelText: 'Note (facultatif)',
+                  labelText: 'Note (facultative)',
+                ),
+              ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Date du remboursement · ${formatDate(DateTime.now())}',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
             ],
@@ -493,7 +565,7 @@ Future<void> _repayment(BuildContext context, Client client) async {
                 method: method,
                 note: note.text,
               )) {
-                Navigator.pop(context);
+                Navigator.pop(context, true);
               }
             },
             child: const Text('Enregistrer'),
@@ -504,6 +576,12 @@ Future<void> _repayment(BuildContext context, Client client) async {
   );
   amount.dispose();
   note.dispose();
+  if (saved == true) {
+    Get.snackbar(
+      'Remboursement enregistré',
+      'Le solde de ${client.name} a été mis à jour.',
+    );
+  }
 }
 
 class _Metric extends StatelessWidget {
@@ -565,7 +643,5 @@ class _DetailRow extends StatelessWidget {
   );
 }
 
-String _money(int value) =>
-    '${value.toString().replaceAllMapped(RegExp(r'(?=(\d{3})+$)'), (_) => ' ')} F';
-String _date(DateTime value) =>
-    '${value.day.toString().padLeft(2, '0')}/${value.month.toString().padLeft(2, '0')}/${value.year} · ${value.hour.toString().padLeft(2, '0')}:${value.minute.toString().padLeft(2, '0')}';
+String _money(int value) => formatFcfa(value);
+String _date(DateTime value) => '${formatDate(value)} · ${formatTime(value)}';

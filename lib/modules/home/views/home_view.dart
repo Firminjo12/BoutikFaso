@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../core/api/offline_sync_service.dart';
 import '../../../core/navigation/app_navigation.dart';
 import '../../../core/routes/app_routes.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/section_card.dart';
 import '../../clients/controllers/clients_controller.dart';
 import '../../clients/models/client.dart';
@@ -20,6 +22,7 @@ class HomeView extends GetView<HomeController> {
     child: LayoutBuilder(
       builder: (context, constraints) {
         final homeController = controller;
+        final sync = Get.find<OfflineSyncService>();
         final wide = constraints.maxWidth >= 900;
         final contentWidth = constraints.maxWidth - (wide ? 52 : 32);
         final half = (contentWidth - (wide ? 12 : 0)) / (wide ? 2 : 1);
@@ -39,9 +42,7 @@ class HomeView extends GetView<HomeController> {
                           style: Theme.of(context).textTheme.headlineSmall,
                         ),
                         const SizedBox(height: 4),
-                        const Text(
-                          'Voici le résumé de votre activité commerciale.',
-                        ),
+                        Text(formatLongDate(DateTime.now())),
                       ],
                     ),
                   ),
@@ -53,6 +54,62 @@ class HomeView extends GetView<HomeController> {
                     ),
                 ],
               ),
+              const SizedBox(height: 14),
+              Obx(() {
+                final pending = sync.pendingCount.value;
+                final syncing = sync.syncing.value;
+                final error = sync.lastError.value;
+                final lastSync = sync.lastSyncAt.value;
+                final isOffline = error.isNotEmpty || pending > 0;
+                final color = syncing
+                    ? AppColors.primary
+                    : error.isNotEmpty
+                    ? AppColors.error
+                    : pending > 0
+                    ? AppColors.warning
+                    : AppColors.success;
+                final title = syncing
+                    ? 'Synchronisation en cours'
+                    : error.isNotEmpty
+                    ? 'Mode hors ligne actif'
+                    : pending > 0
+                    ? '$pending opération(s) à synchroniser'
+                    : lastSync == null
+                    ? 'Connexion en attente de confirmation'
+                    : 'En ligne · données synchronisées';
+                final subtitle = error.isNotEmpty
+                    ? 'Vos données restent conservées sur cet appareil.'
+                    : pending > 0
+                    ? 'La synchronisation reprendra au retour du réseau.'
+                    : lastSync == null
+                    ? 'Les données locales restent disponibles.'
+                    : 'Dernière confirmation ${formatDateTime(lastSync)}';
+                return Card(
+                  color: error.isNotEmpty
+                      ? const Color(0xFFFFEEEE)
+                      : pending > 0
+                      ? const Color(0xFFFFF7E5)
+                      : const Color(0xFFE8F7EE),
+                  child: ListTile(
+                    leading: Icon(
+                      syncing
+                          ? Icons.sync_rounded
+                          : isOffline
+                          ? Icons.cloud_off_outlined
+                          : Icons.cloud_done_outlined,
+                      color: color,
+                    ),
+                    title: Text(title, style: TextStyle(color: color)),
+                    subtitle: Text(subtitle),
+                    trailing: IconButton(
+                      tooltip: 'Ouvrir la synchronisation',
+                      onPressed: () => Get.toNamed<void>(AppRoutes.sync),
+                      icon: const Icon(Icons.chevron_right),
+                    ),
+                    onTap: () => Get.toNamed<void>(AppRoutes.sync),
+                  ),
+                );
+              }),
               if (!wide) ...[
                 const SizedBox(height: 12),
                 FilledButton.icon(
@@ -225,7 +282,7 @@ class HomeView extends GetView<HomeController> {
                 ),
                 const SizedBox(height: 16),
                 const Text(
-                  'Bénéfice estimatif = marge des articles vendus − dépenses enregistrées aujourd’hui. Les ventes et dépenses restent en mémoire pendant cette session.',
+                  'Bénéfice estimatif = marge des articles vendus − dépenses enregistrées aujourd’hui. Les ventes et dépenses sont enregistrées sur le serveur et reprises à la prochaine ouverture.',
                   style: TextStyle(color: AppColors.muted, fontSize: 12),
                 ),
               ],
@@ -502,12 +559,11 @@ class _Empty extends StatelessWidget {
   );
 }
 
-String _money(int value) =>
-    '${value.toString().replaceAllMapped(RegExp(r'(?=(\d{3})+$)'), (_) => ' ')} F';
+String _money(int value) => formatFcfa(value);
 String _compactMoney(int value) => value >= 1000000
     ? '${(value / 1000000).toStringAsFixed(1)}M'
     : value >= 1000
     ? '${(value / 1000).toStringAsFixed(0)}k'
     : '$value';
 String _time(DateTime value) =>
-    '${value.day.toString().padLeft(2, '0')}/${value.month.toString().padLeft(2, '0')} ${value.hour.toString().padLeft(2, '0')}:${value.minute.toString().padLeft(2, '0')}';
+    '${formatShortDate(value)} ${formatTime(value)}';

@@ -6,7 +6,10 @@ import '../controllers/stock_controller.dart';
 import '../models/stock_movement.dart';
 
 class StockMovementDialog extends StatefulWidget {
-  const StockMovementDialog({super.key});
+  const StockMovementDialog({this.productId, this.type, super.key});
+
+  final String? productId;
+  final StockMovementType? type;
 
   @override
   State<StockMovementDialog> createState() => _StockMovementDialogState();
@@ -24,7 +27,9 @@ class _StockMovementDialogState extends State<StockMovementDialog> {
   void initState() {
     super.initState();
     _productId =
+        widget.productId ??
         _stockController.productsController.products.firstOrNull?.id;
+    _type = widget.type ?? StockMovementType.entry;
   }
 
   @override
@@ -53,8 +58,10 @@ class _StockMovementDialogState extends State<StockMovementDialog> {
                 Row(
                   children: [
                     Expanded(
-                      child: Text('Ajouter un mouvement',
-                          style: Theme.of(context).textTheme.titleLarge),
+                      child: Text(
+                        'Ajouter un mouvement',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
                     ),
                     IconButton(
                       tooltip: 'Fermer',
@@ -128,7 +135,9 @@ class _StockMovementDialogState extends State<StockMovementDialog> {
                       if (quantity == null || quantity <= 0) {
                         return 'Saisissez une quantité supérieure à zéro';
                       }
-                      final product = _stockController.productsController.products
+                      final product = _stockController
+                          .productsController
+                          .products
                           .firstWhereOrNull((item) => item.id == _productId);
                       if (_type != StockMovementType.entry &&
                           product != null &&
@@ -144,13 +153,15 @@ class _StockMovementDialogState extends State<StockMovementDialog> {
                     maxLines: 2,
                     decoration: InputDecoration(
                       labelText: switch (_type) {
-                        StockMovementType.entry => 'Fournisseur ou note (facultatif)',
+                        StockMovementType.entry =>
+                          'Fournisseur ou note (facultatif)',
                         StockMovementType.exit => 'Motif ou note (facultatif)',
                         StockMovementType.loss => 'Motif de la perte',
                       },
                       prefixIcon: const Icon(Icons.notes_outlined),
                     ),
-                    validator: (value) => _type == StockMovementType.loss &&
+                    validator: (value) =>
+                        _type == StockMovementType.loss &&
                             (value == null || value.trim().isEmpty)
                         ? 'Indiquez le motif de la perte'
                         : null,
