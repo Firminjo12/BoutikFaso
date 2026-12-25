@@ -7,6 +7,7 @@ import '../../../core/navigation/app_navigation.dart';
 import '../../../core/routes/app_routes.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/mockup_widgets.dart';
 import '../../auth/controllers/auth_controller.dart';
 import '../../cashier/controllers/cart_controller.dart';
 
@@ -25,14 +26,13 @@ class SettingsView extends StatelessWidget {
         final phone = remote.activeUserPhone.value;
         final address = remote.activeMerchantAddress.value;
         final role = _roleLabel(remote.activeRole.value);
-        final accountSubtitle = [owner, phone]
-            .where((part) => part.isNotEmpty)
-            .join(' · ');
         final pending = sync.pendingCount.value;
         final lastSyncAt = sync.lastSyncAt.value;
         final error = sync.lastError.value;
         final syncSubtitle = error.isNotEmpty
-            ? 'En attente du réseau'
+            ? 'Erreur de synchronisation'
+            : sync.offline.value
+            ? 'Hors ligne · ${formatNumber(pending)} en attente'
             : pending > 0
             ? '$pending opération${pending > 1 ? 's' : ''} en attente'
             : lastSyncAt == null
@@ -40,74 +40,63 @@ class SettingsView extends StatelessWidget {
             : 'Dernière confirmation ${formatDateTime(lastSyncAt)}';
 
         return ListView(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
           children: [
             Card(
               child: Padding(
-                padding: const EdgeInsets.all(18),
-                child: Row(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 58,
-                      height: 58,
-                      decoration: BoxDecoration(
-                        color: AppColors.surfaceTint,
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: const Icon(
-                        Icons.storefront_rounded,
-                        color: AppColors.primary,
-                        size: 30,
-                      ),
+                    const Icon(
+                      Icons.storefront_outlined,
+                      color: AppColors.primary,
                     ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            merchant.isEmpty ? 'Ma boutique' : merchant,
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            [owner, role].where((part) => part.isNotEmpty).join(' · '),
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                          if (address.isNotEmpty) ...[
-                            const SizedBox(height: 3),
-                            Text(
-                              address,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
-                        ],
-                      ),
+                    const SizedBox(height: 12),
+                    Text(
+                      merchant.isEmpty ? 'Ma boutique' : merchant,
+                      style: Theme.of(context).textTheme.titleLarge
+                          ?.copyWith(color: AppColors.primaryDark),
                     ),
+                    if (owner.isNotEmpty || role.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        [
+                          owner,
+                          role,
+                        ].where((part) => part.isNotEmpty).join(' · '),
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                    ],
+                    if (address.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        address,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
                   ],
                 ),
               ),
             ),
             const SizedBox(height: 16),
-            _SettingsTile(
-              icon: Icons.storefront_outlined,
-              title: 'Gérer ma boutique',
-              subtitle: 'Nom, adresse et informations de la boutique',
+            LinkCard(
+              icon: Icons.settings_outlined,
+              title: 'Ma boutique',
+              subtitle: 'Gérer ma boutique',
               onTap: () => _comingSoon(
                 'Gérer ma boutique',
                 'La modification de la boutique sera branchée avec l’API.',
               ),
             ),
-            _SettingsTile(
-              icon: Icons.person_outline,
+            LinkCard(
+              icon: Icons.settings_outlined,
               title: 'Mon compte',
-              subtitle: accountSubtitle.isEmpty
-                  ? 'Profil et déconnexion'
-                  : accountSubtitle,
+              subtitle: 'Gérer mon compte',
               onTap: () => _showAccount(context, owner, phone, role),
             ),
-            _SettingsTile(
-              icon: Icons.tune_outlined,
+            LinkCard(
+              icon: Icons.settings_outlined,
               title: 'Préférences',
               subtitle: 'Français · FCFA',
               onTap: () => _comingSoon(
@@ -115,14 +104,14 @@ class SettingsView extends StatelessWidget {
                 'Langue : Français. Devise : FCFA. D’autres réglages arrivent bientôt.',
               ),
             ),
-            _SettingsTile(
-              icon: Icons.cloud_sync_outlined,
+            LinkCard(
+              icon: Icons.settings_outlined,
               title: 'Synchronisation',
               subtitle: syncSubtitle,
               onTap: () => Get.toNamed<void>(AppRoutes.sync),
             ),
-            _SettingsTile(
-              icon: Icons.shield_outlined,
+            LinkCard(
+              icon: Icons.settings_outlined,
               title: 'Sauvegarde',
               subtitle: lastSyncAt == null
                   ? 'Les données restent sur cet appareil'
@@ -196,10 +185,7 @@ class SettingsView extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _AccountRow(label: 'Nom', value: name.isEmpty ? '—' : name),
-            _AccountRow(
-              label: 'Téléphone',
-              value: phone.isEmpty ? '—' : phone,
-            ),
+            _AccountRow(label: 'Téléphone', value: phone.isEmpty ? '—' : phone),
             _AccountRow(label: 'Rôle', value: role.isEmpty ? '—' : role),
           ],
         ),
@@ -220,43 +206,6 @@ class SettingsView extends StatelessWidget {
     'stock_manager' => 'Gestionnaire de stock',
     _ => '',
   };
-}
-
-class _SettingsTile extends StatelessWidget {
-  const _SettingsTile({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-        leading: Container(
-          width: 42,
-          height: 42,
-          decoration: BoxDecoration(
-            color: AppColors.surfaceTint,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(icon, color: AppColors.primary, size: 21),
-        ),
-        title: Text(title, style: Theme.of(context).textTheme.titleSmall),
-        subtitle: Text(subtitle),
-        trailing: const Icon(Icons.chevron_right, color: AppColors.muted),
-        onTap: onTap,
-      ),
-    );
-  }
 }
 
 class _AccountRow extends StatelessWidget {

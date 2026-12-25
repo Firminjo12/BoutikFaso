@@ -7,10 +7,8 @@ void main() {
     await tester.pumpWidget(const BoutikFasoApp());
     await tester.pumpAndSettle();
 
-    expect(find.text('Boutik Faso'), findsWidgets);
-    expect(
-      find.text('Gérez votre boutique simplement, sans cahier ni calculatrice.'),
-      findsOneWidget,
-    );
+    expect(find.text('BoutikFaso'), findsWidgets);
+    expect(find.text('Votre boutique,\nmieux organisée.'), findsOneWidget);
+    expect(find.text('Commencer'), findsOneWidget);
   });
 }

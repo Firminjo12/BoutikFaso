@@ -1,5 +1,6 @@
 import 'package:get/get.dart';
 
+import '../../../core/api/offline_sync_service.dart';
 import '../../products/controllers/products_controller.dart';
 import '../../clients/controllers/clients_controller.dart';
 import '../../sales/controllers/sales_controller.dart';
@@ -9,6 +10,10 @@ import '../controllers/cart_controller.dart';
 class CashierBinding extends Bindings {
   @override
   void dependencies() {
+    // La caisse s’adapte à l’état de la connexion.
+    if (!Get.isRegistered<OfflineSyncService>()) {
+      Get.put<OfflineSyncService>(OfflineSyncService(), permanent: true);
+    }
     if (!Get.isRegistered<ProductsController>()) {
       Get.put<ProductsController>(ProductsController(), permanent: true);
     }

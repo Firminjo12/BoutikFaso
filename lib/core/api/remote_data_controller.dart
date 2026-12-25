@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:get/get.dart';
 
+import '../../modules/cashier/controllers/cart_controller.dart';
 import '../../modules/clients/controllers/clients_controller.dart';
 import '../../modules/clients/models/client.dart';
 import '../../modules/expenses/controllers/expenses_controller.dart';
@@ -14,6 +15,7 @@ import '../../modules/sales/models/sale.dart';
 import '../../modules/stock/controllers/stock_controller.dart';
 import '../../modules/stock/models/stock_movement.dart';
 import 'api_client.dart';
+import 'offline_sync_service.dart';
 
 class RemoteDataController extends GetxService {
   final api = ApiClient.instance;
@@ -42,7 +44,55 @@ class RemoteDataController extends GetxService {
     return 'boutik_faso.cache.$accountId.$merchantId';
   }
 
+  /// Oublie les données affichées à la déconnexion : le compte suivant ne doit
+  /// pas les voir. Elles seront relues depuis l’appareil ou le serveur.
+  void clearMemory() {
+    _loadGeneration++;
+    activeMerchantId.value = '';
+    activeMerchantName.value = '';
+    activeMerchantAddress.value = '';
+    activeUserName.value = '';
+    activeUserPhone.value = '';
+    activeRole.value = '';
+    merchants.clear();
+    todayDashboard.clear();
+    weekDashboard.clear();
+    monthSummary.clear();
+    if (Get.isRegistered<CartController>()) Get.find<CartController>().clear();
+    if (Get.isRegistered<ProductsController>()) {
+      Get.find<ProductsController>().products.clear();
+    }
+    if (Get.isRegistered<ClientsController>()) {
+      Get.find<ClientsController>()
+        ..clients.clear()
+        ..transactions.clear()
+        ..selectedClientId.value = '';
+    }
+    if (Get.isRegistered<SalesController>()) {
+      Get.find<SalesController>().sales.clear();
+    }
+    if (Get.isRegistered<ExpensesController>()) {
+      Get.find<ExpensesController>().expenses.clear();
+    }
+    if (Get.isRegistered<StockController>()) {
+      Get.find<StockController>().movements.clear();
+    }
+    if (Get.isRegistered<OfflineSyncService>()) {
+      Get.find<OfflineSyncService>().appliedInMemory.clear();
+    }
+  }
+
   Future<void> loadFromServer() async {
+    if (ApiClient.localOnlyMode) {
+      final merchantId = await api.merchantId ?? '';
+      activeMerchantId.value = merchantId;
+      activeMerchantName.value = await api.localMerchantName ?? 'Ma boutique';
+      if (merchantId.isNotEmpty) {
+        final restored = await _restoreSnapshot();
+        if (!restored) await _reapplyQueuedChanges(merchantId);
+      }
+      return;
+    }
     final generation = ++_loadGeneration;
     loading.value = true;
     error.value = '';
@@ -64,8 +114,8 @@ class RemoteDataController extends GetxService {
       if (generation != _loadGeneration) return;
       activeMerchantName.value = (me['active_merchant']?['name'] ?? '')
           .toString();
-      activeMerchantAddress.value =
-          (me['active_merchant']?['address'] ?? '').toString();
+      activeMerchantAddress.value = (me['active_merchant']?['address'] ?? '')
+          .toString();
       activeUserName.value = (me['user']?['full_name'] ?? '').toString();
       activeUserPhone.value = (me['user']?['phone'] ?? '').toString();
       activeRole.value = (me['role'] ?? '').toString();
@@ -135,15 +185,22 @@ class RemoteDataController extends GetxService {
           'today': dashboards[0],
           'week': dashboards[1],
           'month': dashboards[2],
-          'transactions': clientTransactions.map((item) => {
-            'id': item.id,
-            'client_id': item.clientId,
-            'type': item.type.name,
-            'amount': item.amount,
-            'date': item.date.toIso8601String(),
-            'description': item.description,
-            'sale_reference': item.saleReference,
-          }).toList(),
+          'transactions': clientTransactions
+              .map(
+                (item) => {
+                  'id': item.id,
+                  'client_id': item.clientId,
+                  'type': item.type.name,
+                  'amount': item.amount,
+                  'date': item.date.toIso8601String(),
+                  'description': item.description,
+                  'sale_reference': item.saleReference,
+                  'due_date': item.dueDate?.toIso8601String(),
+                  'note': item.note,
+                  'method': item.method,
+                },
+              )
+              .toList(),
         }),
       );
       todayDashboard.assignAll(dashboards[0]);
@@ -212,28 +269,40 @@ class RemoteDataController extends GetxService {
     try {
       final data = jsonDecode(raw) as Map<String, dynamic>;
       List<Map<String, dynamic>> rows(String key) =>
-          (data[key] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>();
+          (data[key] as List<dynamic>? ?? const [])
+              .cast<Map<String, dynamic>>();
       final categories = rows('categories');
       final productRows = rows('products');
       final clientRows = rows('clients');
       final saleRows = rows('sales');
       categoryIds
         ..clear()
-        ..addEntries(categories.map((row) => MapEntry(row['name'].toString(), row['id'].toString())));
+        ..addEntries(
+          categories.map(
+            (row) => MapEntry(row['name'].toString(), row['id'].toString()),
+          ),
+        );
       merchants.assignAll(rows('merchants'));
       activeMerchantId.value = merchantId;
       activeMerchantName.value = data['merchant_name']?.toString() ?? '';
-      activeMerchantAddress.value =
-          data['merchant_address']?.toString() ?? '';
+      activeMerchantAddress.value = data['merchant_address']?.toString() ?? '';
       activeUserName.value = data['user_name']?.toString() ?? '';
       activeUserPhone.value = data['user_phone']?.toString() ?? '';
       activeRole.value = data['role']?.toString() ?? '';
-      todayDashboard.assignAll((data['today'] as Map?)?.cast<String, dynamic>() ?? {});
-      weekDashboard.assignAll((data['week'] as Map?)?.cast<String, dynamic>() ?? {});
-      monthSummary.assignAll((data['month'] as Map?)?.cast<String, dynamic>() ?? {});
+      todayDashboard.assignAll(
+        (data['today'] as Map?)?.cast<String, dynamic>() ?? {},
+      );
+      weekDashboard.assignAll(
+        (data['week'] as Map?)?.cast<String, dynamic>() ?? {},
+      );
+      monthSummary.assignAll(
+        (data['month'] as Map?)?.cast<String, dynamic>() ?? {},
+      );
       if (Get.isRegistered<ProductsController>()) {
         final controller = Get.find<ProductsController>();
-        controller.categories.assignAll(categories.map((row) => row['name'].toString()));
+        controller.categories.assignAll(
+          categories.map((row) => row['name'].toString()),
+        );
         controller.products.assignAll(productRows.map(_product));
       }
       if (Get.isRegistered<ClientsController>()) {
@@ -241,20 +310,58 @@ class RemoteDataController extends GetxService {
         final purchases = <String, int>{};
         for (final sale in saleRows) {
           final id = sale['client_id']?.toString();
-          if (id != null) purchases.update(id, (value) => value + _int(sale['total_amount']), ifAbsent: () => _int(sale['total_amount']));
+          if (id != null) {
+            purchases.update(
+              id,
+              (value) => value + _int(sale['total_amount']),
+              ifAbsent: () => _int(sale['total_amount']),
+            );
+          }
         }
-        controller.clients.assignAll(clientRows.map((row) => _client(row, purchases[row['id'].toString()] ?? 0)));
-        controller.transactions.assignAll(rows('transactions').map((row) => ClientTransaction(
-          id: row['id'].toString(), clientId: row['client_id'].toString(),
-          type: ClientTransactionType.values.firstWhere((value) => value.name == row['type'], orElse: () => ClientTransactionType.creditSale),
-          amount: _int(row['amount']), date: DateTime.parse(row['date'].toString()),
-          description: row['description'].toString(), saleReference: row['sale_reference']?.toString(),
-        )));
-        controller.selectedClientId.value = controller.clients.firstOrNull?.id ?? '';
+        controller.clients.assignAll(
+          clientRows.map(
+            (row) => _client(row, purchases[row['id'].toString()] ?? 0),
+          ),
+        );
+        controller.transactions.assignAll(
+          rows('transactions').map(
+            (row) => ClientTransaction(
+              id: row['id'].toString(),
+              clientId: row['client_id'].toString(),
+              type: ClientTransactionType.values.firstWhere(
+                (value) => value.name == row['type'],
+                orElse: () => ClientTransactionType.creditSale,
+              ),
+              amount: _int(row['amount']),
+              date: DateTime.parse(row['date'].toString()),
+              description: row['description'].toString(),
+              saleReference: row['sale_reference']?.toString(),
+              dueDate: DateTime.tryParse(row['due_date']?.toString() ?? ''),
+              note: (row['note'] ?? '').toString(),
+              method: row['method']?.toString(),
+            ),
+          ),
+        );
+        controller.selectedClientId.value =
+            controller.clients.firstOrNull?.id ?? '';
       }
-      if (Get.isRegistered<SalesController>()) Get.find<SalesController>().sales.assignAll(saleRows.map(saleFromApi));
-      if (Get.isRegistered<ExpensesController>()) Get.find<ExpensesController>().expenses.assignAll(rows('expenses').map(_expense));
-      if (Get.isRegistered<StockController>()) Get.find<StockController>().movements.assignAll(rows('movements').map(_movement));
+      if (Get.isRegistered<SalesController>()) {
+        Get.find<SalesController>().sales.assignAll(saleRows.map(saleFromApi));
+      }
+      if (Get.isRegistered<ExpensesController>()) {
+        Get.find<ExpensesController>().expenses.assignAll(
+          rows('expenses').map(_expense),
+        );
+      }
+      if (Get.isRegistered<StockController>()) {
+        Get.find<StockController>().movements.assignAll(
+          rows('movements').map(_movement),
+        );
+      }
+      // Les contrôleurs viennent d’être réinitialisés : tout est à rejouer.
+      if (Get.isRegistered<OfflineSyncService>()) {
+        Get.find<OfflineSyncService>().appliedInMemory.clear();
+      }
       await _reapplyQueuedChanges(merchantId);
       return true;
     } catch (_) {
@@ -266,13 +373,27 @@ class RemoteDataController extends GetxService {
     final raw = await api.storage.read(key: await _queueCacheKey(merchantId));
     if (raw == null) return;
     final queue = (jsonDecode(raw) as List).cast<Map<String, dynamic>>();
-    final products = Get.isRegistered<ProductsController>() ? Get.find<ProductsController>() : null;
-    final clients = Get.isRegistered<ClientsController>() ? Get.find<ClientsController>() : null;
-    final expenses = Get.isRegistered<ExpensesController>() ? Get.find<ExpensesController>() : null;
-    final stock = Get.isRegistered<StockController>() ? Get.find<StockController>() : null;
-    final sales = Get.isRegistered<SalesController>() ? Get.find<SalesController>() : null;
+    final products = Get.isRegistered<ProductsController>()
+        ? Get.find<ProductsController>()
+        : null;
+    final clients = Get.isRegistered<ClientsController>()
+        ? Get.find<ClientsController>()
+        : null;
+    final expenses = Get.isRegistered<ExpensesController>()
+        ? Get.find<ExpensesController>()
+        : null;
+    final stock = Get.isRegistered<StockController>()
+        ? Get.find<StockController>()
+        : null;
+    final sales = Get.isRegistered<SalesController>()
+        ? Get.find<SalesController>()
+        : null;
+    final applied = Get.isRegistered<OfflineSyncService>()
+        ? Get.find<OfflineSyncService>().appliedInMemory
+        : <String>{};
     for (final operation in queue) {
       final id = operation['operation_id'].toString();
+      if (!applied.add(id)) continue;
       final payload = (operation['payload'] as Map).cast<String, dynamic>();
       switch (operation['operation_type']) {
         case 'category.create':
@@ -281,22 +402,60 @@ class RemoteDataController extends GetxService {
             products.categories.add(name);
           }
           categoryIds[name] = id;
+        case 'category.delete':
+          final name = payload['name'].toString();
+          products?.categories.remove(name);
+          categoryIds.remove(name);
+        case 'product.delete':
+          products?.products.removeWhere(
+            (item) => item.id == payload['product_id'],
+          );
+        case 'client.delete':
+          clients?.clients.removeWhere(
+            (item) => item.id == payload['client_id'],
+          );
+        case 'expense.delete':
+          expenses?.expenses.removeWhere(
+            (item) => item.id == payload['expense_id'],
+          );
         case 'product.create':
-          if (products == null || products.products.any((item) => item.id == id)) break;
-          final category = categoryIds.entries.where((entry) => entry.value == payload['category_id']).firstOrNull?.key ?? 'Sans catégorie';
-          products.products.insert(0, Product(
-            id: id, name: payload['name'].toString(), category: category,
-            purchasePrice: _int(payload['purchase_price']), salePrice: _int(payload['sale_price']),
-            quantity: _int(payload['initial_quantity']), alertThreshold: _int(payload['stock_alert_threshold']),
-            sku: payload['sku']?.toString() ?? '',
-          ));
+          if (products == null ||
+              products.products.any((item) => item.id == id)) {
+            break;
+          }
+          final category =
+              categoryIds.entries
+                  .where((entry) => entry.value == payload['category_id'])
+                  .firstOrNull
+                  ?.key ??
+              'Sans catégorie';
+          products.products.insert(
+            0,
+            Product(
+              id: id,
+              name: payload['name'].toString(),
+              category: category,
+              purchasePrice: _int(payload['purchase_price']),
+              salePrice: _int(payload['sale_price']),
+              quantity: _int(payload['initial_quantity']),
+              alertThreshold: _int(payload['stock_alert_threshold']),
+              sku: payload['sku']?.toString() ?? '',
+            ),
+          );
         case 'product.update':
-          final index = products?.products.indexWhere((item) => item.id == payload['product_id']) ?? -1;
+          final index =
+              products?.products.indexWhere(
+                (item) => item.id == payload['product_id'],
+              ) ??
+              -1;
           if (products != null && index >= 0) {
             final product = products.products[index];
             products.products[index] = product.copyWith(
               name: payload['name']?.toString(),
-              category: categoryIds.entries.where((entry) => entry.value == payload['category_id']).firstOrNull?.key,
+              category: categoryIds.entries
+                  .where((entry) => entry.value == payload['category_id'])
+                  .firstOrNull
+                  ?.key,
               sku: payload['sku']?.toString() ?? '',
               purchasePrice: _int(payload['purchase_price']),
               salePrice: _int(payload['sale_price']),
@@ -304,64 +463,160 @@ class RemoteDataController extends GetxService {
             );
           }
         case 'client.create':
-          if (clients == null || clients.clients.any((item) => item.id == id)) break;
-          clients.clients.insert(0, Client(
-            id: id, name: payload['full_name'].toString(), phone: payload['phone']?.toString() ?? '',
-            address: payload['address']?.toString() ?? '', totalPurchases: 0, outstandingBalance: 0,
-          ));
+          if (clients == null || clients.clients.any((item) => item.id == id)) {
+            break;
+          }
+          clients.clients.insert(
+            0,
+            Client(
+              id: id,
+              name: payload['full_name'].toString(),
+              phone: payload['phone']?.toString() ?? '',
+              address: payload['address']?.toString() ?? '',
+              notes: payload['notes']?.toString() ?? '',
+              totalPurchases: 0,
+              outstandingBalance: 0,
+            ),
+          );
         case 'client.update':
-          final index = clients?.clients.indexWhere((item) => item.id == payload['client_id']) ?? -1;
+          final index =
+              clients?.clients.indexWhere(
+                (item) => item.id == payload['client_id'],
+              ) ??
+              -1;
           if (clients != null && index >= 0) {
             clients.clients[index] = clients.clients[index].copyWith(
-              name: payload['full_name']?.toString(), phone: payload['phone']?.toString(), address: payload['address']?.toString(),
+              name: payload['full_name']?.toString(),
+              phone: payload['phone']?.toString(),
+              address: payload['address']?.toString(),
+              notes: payload['notes']?.toString(),
             );
           }
         case 'expense.create':
-          if (expenses == null || expenses.expenses.any((item) => item.id == id)) break;
-          expenses.expenses.insert(0, Expense(
-            id: id, description: payload['label'].toString(), category: payload['category'].toString(),
-            amount: _int(payload['amount']), date: DateTime.parse(payload['spent_at'].toString()), note: payload['note']?.toString() ?? '',
-          ));
+          if (expenses == null ||
+              expenses.expenses.any((item) => item.id == id)) {
+            break;
+          }
+          expenses.expenses.insert(
+            0,
+            Expense(
+              id: id,
+              description: payload['label'].toString(),
+              category: payload['category'].toString(),
+              amount: _int(payload['amount']),
+              date: DateTime.parse(payload['spent_at'].toString()).toLocal(),
+              note: payload['note']?.toString() ?? '',
+            ),
+          );
         case 'stock.movement':
-          final productIndex = products?.products.indexWhere((item) => item.id == payload['product_id']) ?? -1;
-          if (products == null || stock == null || productIndex < 0 || stock.movements.any((item) => item.id == id)) break;
+          final productIndex =
+              products?.products.indexWhere(
+                (item) => item.id == payload['product_id'],
+              ) ??
+              -1;
+          if (products == null ||
+              stock == null ||
+              productIndex < 0 ||
+              stock.movements.any((item) => item.id == id)) {
+            break;
+          }
           final product = products.products[productIndex];
-          final movementType = payload['movement_type'] == 'entry' ? StockMovementType.entry : payload['movement_type'] == 'loss' ? StockMovementType.loss : StockMovementType.exit;
+          final movementType = payload['movement_type'] == 'entry'
+              ? StockMovementType.entry
+              : payload['movement_type'] == 'loss'
+              ? StockMovementType.loss
+              : StockMovementType.exit;
           final quantity = _int(payload['quantity']);
-          products.products[productIndex] = product.copyWith(quantity: product.quantity + (movementType == StockMovementType.entry ? quantity : -quantity));
-          stock.movements.insert(0, StockMovement(id: id, productId: product.id, productName: product.name, type: movementType, quantity: quantity, date: DateTime.parse(operation['occurred_at'].toString()), note: payload['note']?.toString() ?? ''));
+          products.products[productIndex] = product.copyWith(
+            quantity:
+                product.quantity +
+                (movementType == StockMovementType.entry
+                    ? quantity
+                    : -quantity),
+          );
+          stock.movements.insert(
+            0,
+            StockMovement(
+              id: id,
+              productId: product.id,
+              productName: product.name,
+              type: movementType,
+              quantity: quantity,
+              date: DateTime.parse(operation['occurred_at'].toString()),
+              note: payload['note']?.toString() ?? '',
+            ),
+          );
         case 'sale.create':
-          if (sales == null || products == null || sales.sales.any((item) => item.receiptNumber == 'BF-LOCAL-${id.substring(0, 8).toUpperCase()}')) break;
+          if (sales == null || products == null) break;
+          final receiptNumber =
+              payload['local_receipt_number']?.toString() ??
+              'BF-LOCAL-${id.substring(0, 8).toUpperCase()}';
+          if (sales.sales.any((item) => item.receiptNumber == receiptNumber)) {
+            break;
+          }
           final lines = <SaleLine>[];
-          for (final line in (payload['lines'] as List).cast<Map<String, dynamic>>()) {
-            final productIndex = products.products.indexWhere((item) => item.id == line['product_id']);
+          for (final line
+              in (payload['lines'] as List).cast<Map<String, dynamic>>()) {
+            final productIndex = products.products.indexWhere(
+              (item) => item.id == line['product_id'],
+            );
             if (productIndex < 0) continue;
             final product = products.products[productIndex];
             final quantity = _int(line['quantity']);
-            lines.add(SaleLine(productId: product.id, productName: product.name, quantity: quantity, unitPrice: product.salePrice, purchasePrice: product.purchasePrice));
-            products.products[productIndex] = product.copyWith(quantity: product.quantity - quantity);
+            lines.add(
+              SaleLine(
+                productId: product.id,
+                productName: product.name,
+                quantity: quantity,
+                unitPrice: product.salePrice,
+                purchasePrice: product.purchasePrice,
+              ),
+            );
           }
           final client = clients?.clientById(payload['client_id']?.toString());
           final method = switch (payload['payment_method']) {
-            'orange_money' => PaymentMethod.orangeMoney, 'moov_money' => PaymentMethod.moovMoney,
-            'credit' => PaymentMethod.credit, _ => PaymentMethod.cash,
+            'orange_money' => PaymentMethod.orangeMoney,
+            'moov_money' => PaymentMethod.moovMoney,
+            'credit' => PaymentMethod.credit,
+            _ => PaymentMethod.cash,
           };
-          final localSale = Sale(receiptNumber: 'BF-LOCAL-${id.substring(0, 8).toUpperCase()}', date: DateTime.parse(operation['occurred_at'].toString()), paymentMethod: method, lines: lines, total: lines.fold(0, (sum, line) => sum + line.total), clientId: client?.id, clientName: client?.name);
-          sales.sales.insert(0, localSale);
-          if (client != null) {
-            if (method == PaymentMethod.credit) {
-              clients!.registerCreditSale(client.id, localSale);
-            } else {
-              clients!.registerPaidSale(client.id, localSale);
-            }
-          }
+          final discount = _int(payload['discount_amount'] ?? 0);
+          final received = payload['local_amount_received'];
+          sales.applyLocalSale(
+            id,
+            Sale(
+              receiptNumber: receiptNumber,
+              date: DateTime.parse(operation['occurred_at'].toString())
+                  .toLocal(),
+              paymentMethod: method,
+              lines: lines,
+              total: lines.fold(-discount, (sum, line) => sum + line.total),
+              discount: discount,
+              pending:
+                  operation['status'] != OfflineSyncService.confirmedStatus,
+              clientId: client?.id,
+              clientName: client?.name,
+              amountReceived: received == null ? null : _int(received),
+              dueDate: DateTime.tryParse(
+                payload['local_due_date']?.toString() ?? '',
+              ),
+              note: payload['local_note']?.toString() ?? '',
+            ),
+          );
         case 'credit.repayment':
           final client = clients?.clientById(payload['client_id']?.toString());
-          if (client == null || clients!.transactions.any((item) => item.id == id)) break;
-          final amount = _int(payload['amount']);
-          final index = clients.clients.indexWhere((item) => item.id == client.id);
-          clients.clients[index] = client.copyWith(outstandingBalance: (client.outstandingBalance - amount).clamp(0, 1 << 30));
-          clients.transactions.insert(0, ClientTransaction(id: id, clientId: client.id, type: ClientTransactionType.repayment, amount: amount, date: DateTime.parse(operation['occurred_at'].toString()), description: payload['note']?.toString() ?? 'Remboursement'));
+          if (client == null ||
+              clients!.transactions.any((item) => item.id == id)) {
+            break;
+          }
+          clients.applyRepayment(
+            operationId: id,
+            client: client,
+            amount: _int(payload['amount']),
+            method: _payment(payload['payment_method'].toString()).label,
+            note: payload['note']?.toString() ?? '',
+            date: DateTime.parse(operation['occurred_at'].toString()).toLocal(),
+          );
       }
     }
   }
@@ -443,6 +698,7 @@ class RemoteDataController extends GetxService {
     name: row['full_name'].toString(),
     phone: (row['phone'] ?? '').toString(),
     address: (row['address'] ?? '').toString(),
+    notes: (row['notes'] ?? '').toString(),
     totalPurchases: purchases,
     outstandingBalance: _int(row['credit_balance']),
     lastActivity: DateTime.tryParse(row['created_at']?.toString() ?? ''),
@@ -454,9 +710,7 @@ class RemoteDataController extends GetxService {
     final lists = await Future.wait(
       clients.map((row) async {
         final id = row['id'].toString();
-        final rows = await _fetchAll(
-          '$merchantPath/clients/$id/credit-ledger',
-        );
+        final rows = await _fetchAll('$merchantPath/clients/$id/credit-ledger');
         return rows.cast<Map<String, dynamic>>().map((raw) {
           final repayment = raw['entry_type'] == 'repayment';
           return ClientTransaction(
@@ -472,6 +726,11 @@ class RemoteDataController extends GetxService {
                         (repayment ? 'Remboursement' : 'Vente à crédit'))
                     .toString(),
             saleReference: raw['sale_id']?.toString(),
+            dueDate: DateTime.tryParse(raw['due_date']?.toString() ?? ''),
+            note: (raw['note'] ?? '').toString(),
+            method: raw['payment_method'] == null
+                ? null
+                : _payment(raw['payment_method'].toString()).label,
           );
         }).toList();
       }),
@@ -498,6 +757,7 @@ class RemoteDataController extends GetxService {
       paymentMethod: _payment(row['payment_method'].toString()),
       lines: lines,
       total: _int(row['total_amount']),
+      discount: _int(row['discount_amount'] ?? 0),
       clientId: row['client_id']?.toString(),
       clientName: row['client_name']?.toString(),
     );
@@ -508,7 +768,7 @@ class RemoteDataController extends GetxService {
     description: row['label'].toString(),
     category: row['category'].toString(),
     amount: _int(row['amount']),
-    date: DateTime.parse(row['spent_at'].toString()),
+    date: DateTime.parse(row['spent_at'].toString()).toLocal(),
     note: (row['note'] ?? '').toString(),
   );
 

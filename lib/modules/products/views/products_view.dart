@@ -1,97 +1,256 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
 import '../../../core/navigation/app_navigation.dart';
 import '../../../core/routes/app_routes.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
-import '../../../core/widgets/app_button.dart';
-import '../../../core/widgets/section_card.dart';
+import '../../../core/widgets/mockup_widgets.dart';
+import '../../../core/widgets/paged_table.dart';
 import '../controllers/products_controller.dart';
 import '../models/product.dart';
-import '../widgets/product_image.dart';
 import 'category_manager_dialog.dart';
 import 'product_form_dialog.dart';
+
+const _allCategories = 'Toutes les catégories';
 
 class ProductsView extends GetView<ProductsController> {
   const ProductsView({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return AppShell(
-      title: 'Produits',
-      child: Obx(() {
-        final filteredProducts = controller.filteredProducts;
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            final isWide = constraints.maxWidth >= 760;
-            return ListView(
-              padding: EdgeInsets.all(isWide ? 28 : 18),
-              children: [
-                _PageHeader(
-                  isWide: isWide,
-                  onAddProduct: _addProduct,
-                  onManageCategories: _manageCategories,
-                ),
-                const SizedBox(height: 22),
-                _ProductStats(products: controller.products),
-                const SizedBox(height: 20),
-                SectionCard(
-                  title: 'Catalogue des produits',
-                  subtitle: '${filteredProducts.length} résultat(s)',
-                  child: Column(
-                    children: [
-                      _ProductFilters(controller: controller),
-                      const SizedBox(height: 16),
-                      if (filteredProducts.isEmpty)
-                        const _EmptyProducts()
-                      else if (constraints.maxWidth >= 820)
-                        _ProductTable(
-                          products: filteredProducts,
-                          onOpen: _openProduct,
-                          onEdit: _editProduct,
-                          onDelete: _deleteProduct,
-                        )
-                      else
-                        Column(
-                          children: [
-                            for (final product in filteredProducts)
-                              _ProductCard(
-                                product: product,
-                                onOpen: () => _openProduct(product),
-                                onEdit: () => _editProduct(product),
-                                onDelete: () => _deleteProduct(product),
-                              ),
-                          ],
-                        ),
-                    ],
+  Widget build(BuildContext context) => AppShell(
+    title: 'Produits',
+    child: LayoutBuilder(
+      builder: (context, constraints) => Obx(
+        () =>
+            constraints.maxWidth >= 820 ? _desktop(context) : _mobile(context),
+      ),
+    ),
+  );
+
+  Widget _mobile(BuildContext context) {
+    final filtered = controller.filteredProducts;
+    final (:low, :out) = _alerts(controller.products);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: StatCard(
+                label: 'Total produits',
+                value: formatNumber(controller.products.length),
+                note: formatCount(controller.categories.length, 'catégorie'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: StatCard(
+                label: 'Alertes stock',
+                value: '${low + out}',
+                note:
+                    '${formatCount(low, 'faible')} · ${formatCount(out, 'rupture')}',
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        const LabeledField(
+          label: 'Rechercher',
+          child: _SearchField(hint: 'Nom, catégorie ou code'),
+        ),
+        const SizedBox(height: 16),
+        const FilledButton(
+          onPressed: addProduct,
+          child: Text('Ajouter un produit'),
+        ),
+        const SizedBox(height: 16),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final category in [_allCategories, ...controller.categories])
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: AppFilterChip(
+                    label: category == _allCategories ? 'Tous' : category,
+                    selected: controller.selectedCategory.value == category,
+                    onTap: () => controller.selectedCategory.value = category,
                   ),
                 ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        if (filtered.isEmpty)
+          const _EmptyProducts()
+        else
+          for (final product in filtered)
+            _ProductTile(
+              product: product,
+              onOpen: () => _openProduct(product),
+              onDelete: () => _deleteProduct(product),
+            ),
+      ],
+    );
+  }
+
+  Widget _desktop(BuildContext context) {
+    final products = controller.products;
+    final (:low, :out) = _alerts(products);
+    final units = products.fold<int>(0, (sum, item) => sum + item.quantity);
+    final stats = [
+      (
+        'Produits référencés',
+        formatNumber(products.length),
+        formatCount(controller.categories.length, 'catégorie'),
+      ),
+      ('Unités en stock', formatNumber(units), 'Tous produits confondus'),
+      ('Stock faible', formatCount(low, 'produit'), 'À réapprovisionner'),
+      ('En rupture', formatCount(out, 'produit'), 'Vente indisponible'),
+    ];
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(32, 28, 32, 32),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Un stock clair, des ventes sereines.',
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Gérez vos références, vos prix et vos seuils d’alerte.',
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 24),
+            const SizedBox(
+              width: 215,
+              child: FilledButton(
+                onPressed: addProduct,
+                child: Text('Ajouter un produit'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 24),
+        Row(
+          children: [
+            for (final (index, (label, value, note)) in stats.indexed) ...[
+              if (index > 0) const SizedBox(width: 24),
+              Expanded(
+                child: StatCard(
+                  label: label,
+                  value: value,
+                  note: note,
+                  height: 113,
+                  padding: 16,
+                  labelSize: 14,
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 24),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _filters(),
+                const SizedBox(height: 18),
+                if (controller.filteredProducts.isEmpty)
+                  const _EmptyProducts()
+                else
+                  _ProductTable(
+                    products: controller.filteredProducts,
+                    onOpen: _openProduct,
+                    onDelete: _deleteProduct,
+                  ),
               ],
-            );
-          },
-        );
-      }),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
-  Future<void> _addProduct() async {
-    final product = await Get.dialog<Product>(const ProductFormDialog());
-    if (product == null) return;
-    controller.saveProduct(product);
+  Widget _filters() {
+    const manage = '__manage__';
+    final category = controller.selectedCategory.value;
+    return Row(
+      children: [
+        const Flexible(
+          flex: 390,
+          child: _SearchField(hint: 'Nom du produit ou SKU'),
+        ),
+        const SizedBox(width: 24),
+        Flexible(
+          flex: 210,
+          child: FilterMenuButton<String>(
+            label: category == _allCategories ? 'Toutes catégories' : category,
+            items: {
+              _allCategories: 'Toutes catégories',
+              for (final item in controller.categories) item: item,
+              manage: 'Gérer les catégories…',
+            },
+            onSelected: (value) => value == manage
+                ? Get.dialog<void>(const CategoryManagerDialog())
+                : controller.selectedCategory.value = value,
+          ),
+        ),
+        const SizedBox(width: 24),
+        Flexible(
+          flex: 190,
+          child: FilterMenuButton<ProductStatusFilter>(
+            label: _statusLabels[controller.selectedStatus.value]!,
+            items: _statusLabels,
+            onSelected: (value) => controller.selectedStatus.value = value,
+          ),
+        ),
+        const SizedBox(width: 24),
+        Flexible(
+          flex: 180,
+          child: SizedBox(
+            width: double.infinity,
+            child: OutlinedButton(
+              onPressed: _export,
+              child: const Text('Exporter', maxLines: 1),
+            ),
+          ),
+        ),
+        const Spacer(flex: 44),
+      ],
+    );
+  }
+
+  static const _statusLabels = {
+    ProductStatusFilter.all: 'Tous les états',
+    ProductStatusFilter.available: 'En stock',
+    ProductStatusFilter.low: 'Stock faible',
+    ProductStatusFilter.outOfStock: 'Rupture',
+  };
+
+  Future<void> _export() async {
+    final rows = [
+      'Produit;SKU;Catégorie;Prix d’achat;Prix de vente;Quantité;État',
+      for (final item in controller.filteredProducts)
+        '${item.name};${item.sku};${item.category};${item.purchasePrice};${item.salePrice};${item.quantity};${_status(item.stockStatus).$1}',
+    ];
+    await Clipboard.setData(ClipboardData(text: rows.join('\n')));
     Get.snackbar(
-      'Produit ajouté',
-      '${product.name} a été ajouté au catalogue.',
+      'Catalogue copié',
+      'Les produits affichés sont prêts à coller dans un tableur.',
     );
-  }
-
-  Future<void> _editProduct(Product product) async {
-    final updated = await Get.dialog<Product>(
-      ProductFormDialog(product: product),
-    );
-    if (updated == null) return;
-    controller.saveProduct(updated);
-    Get.snackbar('Produit modifié', 'Les informations ont été mises à jour.');
   }
 
   void _openProduct(Product product) =>
@@ -155,548 +314,213 @@ class ProductsView extends GetView<ProductsController> {
       }
     }
   }
-
-  void _manageCategories() => Get.dialog<void>(const CategoryManagerDialog());
 }
 
-class _PageHeader extends StatelessWidget {
-  const _PageHeader({
-    required this.isWide,
-    required this.onAddProduct,
-    required this.onManageCategories,
+({int low, int out}) _alerts(List<Product> products) => (
+  low: products
+      .where((item) => item.stockStatus == ProductStockStatus.low)
+      .length,
+  out: products
+      .where((item) => item.stockStatus == ProductStockStatus.outOfStock)
+      .length,
+);
+
+(String, Color) _status(ProductStockStatus status) => switch (status) {
+  ProductStockStatus.available => ('En stock', AppColors.text),
+  ProductStockStatus.low => ('Stock faible', AppColors.warningText),
+  ProductStockStatus.outOfStock => ('Rupture', AppColors.error),
+};
+
+class _SearchField extends StatefulWidget {
+  const _SearchField({required this.hint});
+
+  final String hint;
+
+  @override
+  State<_SearchField> createState() => _SearchFieldState();
+}
+
+class _SearchFieldState extends State<_SearchField> {
+  final _products = Get.find<ProductsController>();
+  late final _text = TextEditingController(text: _products.searchQuery.value);
+  late final Worker _worker;
+
+  @override
+  void initState() {
+    super.initState();
+    // La recherche peut aussi venir de l’en-tête ordinateur.
+    _worker = ever(_products.searchQuery, (value) {
+      if (_text.text != value) _text.text = value;
+    });
+  }
+
+  @override
+  void dispose() {
+    _worker.dispose();
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    controller: _text,
+    onChanged: (value) => _products.searchQuery.value = value,
+    decoration: InputDecoration(
+      hintText: widget.hint,
+      prefixIcon: const Icon(Icons.search),
+      prefixIconConstraints: const BoxConstraints(minWidth: 50),
+    ),
+  );
+}
+
+class _ProductTile extends StatelessWidget {
+  const _ProductTile({
+    required this.product,
+    required this.onOpen,
+    required this.onDelete,
   });
 
-  final bool isWide;
-  final VoidCallback onAddProduct;
-  final VoidCallback onManageCategories;
+  final Product product;
+  final VoidCallback onOpen;
+  final VoidCallback onDelete;
 
   @override
-  Widget build(BuildContext context) {
-    final actions = Wrap(
-      spacing: 10,
-      runSpacing: 10,
-      children: [
-        OutlinedButton.icon(
-          onPressed: onManageCategories,
-          icon: const Icon(Icons.category_outlined, size: 18),
-          label: const Text('Catégories'),
-        ),
-        AppButton(
-          label: 'Ajouter un produit',
-          icon: Icons.add,
-          onPressed: onAddProduct,
-        ),
-      ],
-    );
-
-    if (!isWide) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Gestion des produits',
-            style: Theme.of(context).textTheme.headlineSmall,
-          ),
-          const SizedBox(height: 14),
-          actions,
-        ],
-      );
-    }
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Gestion des produits',
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Gérez votre catalogue et vos catégories.',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-            ],
-          ),
-        ),
-        actions,
-      ],
-    );
-  }
-}
-
-class _ProductStats extends StatelessWidget {
-  const _ProductStats({required this.products});
-
-  final List<Product> products;
-
-  @override
-  Widget build(BuildContext context) {
-    final low = products
-        .where((product) => product.stockStatus == ProductStockStatus.low)
-        .length;
-    final out = products
-        .where(
-          (product) => product.stockStatus == ProductStockStatus.outOfStock,
-        )
-        .length;
-    return Wrap(
-      spacing: 12,
-      runSpacing: 12,
-      children: [
-        _StatPill(
-          label: 'Produits',
-          value: '${products.length}',
-          icon: Icons.inventory_2_outlined,
-        ),
-        _StatPill(
-          label: 'Stock faible',
-          value: '$low',
-          icon: Icons.warning_amber_rounded,
-          tint: const Color(0xFFFFF4D8),
-        ),
-        _StatPill(
-          label: 'Rupture',
-          value: '$out',
-          icon: Icons.remove_shopping_cart_outlined,
-          tint: const Color(0xFFFFE6E6),
-        ),
-      ],
-    );
-  }
-}
-
-class _StatPill extends StatelessWidget {
-  const _StatPill({
-    required this.label,
-    required this.value,
-    required this.icon,
-    this.tint = AppColors.surfaceTint,
-  });
-
-  final String label;
-  final String value;
-  final IconData icon;
-  final Color tint;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
+  Widget build(BuildContext context) => Card(
+    margin: const EdgeInsets.only(bottom: 16),
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: onOpen,
+      // La maquette ne montre pas d’action sur la ligne : la suppression
+      // reste accessible par appui long.
+      onLongPress: onDelete,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        padding: const EdgeInsets.fromLTRB(12, 15, 20, 15),
         child: Row(
-          mainAxisSize: MainAxisSize.min,
           children: [
-            CircleAvatar(
-              radius: 17,
-              backgroundColor: tint,
-              child: Icon(icon, size: 18, color: AppColors.primary),
+            const Icon(Icons.inventory_2_outlined, color: AppColors.primary),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    product.name,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${formatNumber(product.quantity)} en stock',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(width: 10),
-            Text(value, style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(width: 6),
-            Text(label, style: Theme.of(context).textTheme.bodyMedium),
+            const SizedBox(width: 12),
+            Text(
+              formatFcfa(product.salePrice),
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
           ],
         ),
       ),
-    );
-  }
-}
-
-class _ProductFilters extends StatelessWidget {
-  const _ProductFilters({required this.controller});
-
-  final ProductsController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final categoryWidth = constraints.maxWidth < 600
-            ? constraints.maxWidth
-            : 220.0;
-        final statusWidth = constraints.maxWidth < 600
-            ? constraints.maxWidth
-            : 180.0;
-        final fields = [
-          TextField(
-            onChanged: (value) => controller.searchQuery.value = value,
-            decoration: const InputDecoration(
-              hintText: 'Rechercher un nom ou un code…',
-              prefixIcon: Icon(Icons.search),
-            ),
-          ),
-          Obx(
-            () => DropdownButtonFormField<String>(
-              key: ValueKey(controller.selectedCategory.value),
-              initialValue: controller.selectedCategory.value,
-              decoration: const InputDecoration(labelText: 'Catégorie'),
-              items: [
-                const DropdownMenuItem(
-                  value: 'Toutes les catégories',
-                  child: Text('Toutes les catégories'),
-                ),
-                for (final category in controller.categories)
-                  DropdownMenuItem(value: category, child: Text(category)),
-              ],
-              onChanged: (value) {
-                if (value != null) controller.selectedCategory.value = value;
-              },
-            ),
-          ),
-          Obx(
-            () => DropdownButtonFormField<ProductStatusFilter>(
-              key: ValueKey(controller.selectedStatus.value),
-              initialValue: controller.selectedStatus.value,
-              decoration: const InputDecoration(labelText: 'État du stock'),
-              items: const [
-                DropdownMenuItem(
-                  value: ProductStatusFilter.all,
-                  child: Text('Tous les stocks'),
-                ),
-                DropdownMenuItem(
-                  value: ProductStatusFilter.available,
-                  child: Text('En stock'),
-                ),
-                DropdownMenuItem(
-                  value: ProductStatusFilter.low,
-                  child: Text('Stock faible'),
-                ),
-                DropdownMenuItem(
-                  value: ProductStatusFilter.outOfStock,
-                  child: Text('Rupture'),
-                ),
-              ],
-              onChanged: (value) {
-                if (value != null) controller.selectedStatus.value = value;
-              },
-            ),
-          ),
-        ];
-
-        if (constraints.maxWidth < 600) {
-          return Column(
-            children: [
-              fields[0],
-              const SizedBox(height: 10),
-              SizedBox(width: categoryWidth, child: fields[1]),
-              const SizedBox(height: 10),
-              SizedBox(width: statusWidth, child: fields[2]),
-            ],
-          );
-        }
-        return Row(
-          children: [
-            Expanded(child: fields[0]),
-            const SizedBox(width: 10),
-            SizedBox(width: categoryWidth, child: fields[1]),
-            const SizedBox(width: 10),
-            SizedBox(width: statusWidth, child: fields[2]),
-          ],
-        );
-      },
-    );
-  }
+    ),
+  );
 }
 
 class _ProductTable extends StatelessWidget {
   const _ProductTable({
     required this.products,
     required this.onOpen,
-    required this.onEdit,
     required this.onDelete,
   });
 
   final List<Product> products;
   final ValueChanged<Product> onOpen;
-  final ValueChanged<Product> onEdit;
   final ValueChanged<Product> onDelete;
 
   @override
-  Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: DataTable(
-        columns: const [
-          DataColumn(label: Text('Produit')),
-          DataColumn(label: Text('Catégorie')),
-          DataColumn(label: Text('Prix d’achat')),
-          DataColumn(label: Text('Prix de vente')),
-          DataColumn(label: Text('Stock'), numeric: true),
-          DataColumn(label: Text('Seuil'), numeric: true),
-          DataColumn(label: Text('État')),
-          DataColumn(label: Text('Actions')),
-        ],
-        rows: [
-          for (final product in products)
-            DataRow(
-              cells: [
-                DataCell(
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 210),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 38,
-                          height: 38,
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: ProductImage(
-                              imagePath: product.imagePath,
-                              imageBytes: product.imageBytes,
-                              placeholder: const ColoredBox(
-                                color: Color(0xFFF0F4F1),
-                                child: Icon(
-                                  Icons.inventory_2_outlined,
-                                  size: 19,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                product.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              if (product.sku.isNotEmpty)
-                                Text(
-                                  product.sku,
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+  Widget build(BuildContext context) => PagedTable<Product>(
+    items: products,
+    noun: 'produit',
+    onTap: onOpen,
+    columns: const [
+      ('Produit', 196),
+      ('SKU', 100),
+      ('Catégorie', 142),
+      ('Prix d’achat', 126),
+      ('Prix de vente', 126),
+      ('Qté', 54),
+      ('État', 126),
+      ('Actions', 216),
+    ],
+    cells: (product) {
+      final (status, statusColor) = _status(product.stockStatus);
+      return [
+        TableText(product.name, weight: FontWeight.w600),
+        TableText(product.sku.isEmpty ? '—' : product.sku),
+        TableText(product.category),
+        TableText(formatFcfa(product.purchasePrice)),
+        TableText(formatFcfa(product.salePrice)),
+        TableText(formatNumber(product.quantity)),
+        TableText(status, color: statusColor),
+        Row(
+          children: [
+            InkWell(
+              onTap: () => editProduct(product),
+              child: const TableText(
+                'Modifier',
+                color: AppColors.primary,
+                weight: FontWeight.w600,
+              ),
+            ),
+            PopupMenuButton<void>(
+              tooltip: 'Autres actions',
+              padding: EdgeInsets.zero,
+              itemBuilder: (context) => [
+                PopupMenuItem(
                   onTap: () => onOpen(product),
+                  child: const Text('Voir le produit'),
                 ),
-                DataCell(Text(product.category)),
-                DataCell(Text(_formatPrice(product.purchasePrice))),
-                DataCell(Text(_formatPrice(product.salePrice))),
-                DataCell(Text('${product.quantity}')),
-                DataCell(Text('${product.alertThreshold}')),
-                DataCell(_StockBadge(status: product.stockStatus)),
-                DataCell(
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        tooltip: 'Modifier',
-                        onPressed: () => onEdit(product),
-                        icon: const Icon(Icons.edit_outlined, size: 19),
-                      ),
-                      IconButton(
-                        tooltip: 'Supprimer',
-                        onPressed: () => onDelete(product),
-                        icon: const Icon(
-                          Icons.delete_outline,
-                          size: 19,
-                          color: AppColors.error,
-                        ),
-                      ),
-                    ],
-                  ),
+                PopupMenuItem(
+                  onTap: () => onDelete(product),
+                  child: const Text('Supprimer'),
                 ),
               ],
+              child: const Padding(
+                padding: EdgeInsets.all(8),
+                child: TableText(
+                  '···',
+                  color: AppColors.primary,
+                  weight: FontWeight.w600,
+                ),
+              ),
             ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ProductCard extends StatelessWidget {
-  const _ProductCard({
-    required this.product,
-    required this.onOpen,
-    required this.onEdit,
-    required this.onDelete,
-  });
-
-  final Product product;
-  final VoidCallback onOpen;
-  final VoidCallback onEdit;
-  final VoidCallback onDelete;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      child: InkWell(
-        onTap: onOpen,
-        borderRadius: BorderRadius.circular(16),
-        child: Padding(
-          padding: const EdgeInsets.all(15),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: SizedBox(
-                      width: 42,
-                      height: 42,
-                      child: ProductImage(
-                        imagePath: product.imagePath,
-                        imageBytes: product.imageBytes,
-                        placeholder: Container(
-                          color: AppColors.surfaceTint,
-                          child: const Icon(
-                            Icons.inventory_2_outlined,
-                            color: AppColors.primary,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          product.name,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        Text(
-                          product.category,
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                      ],
-                    ),
-                  ),
-                  PopupMenuButton<String>(
-                    onSelected: (value) =>
-                        value == 'edit' ? onEdit() : onDelete(),
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(value: 'edit', child: Text('Modifier')),
-                      PopupMenuItem(value: 'delete', child: Text('Supprimer')),
-                    ],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 18,
-                runSpacing: 8,
-                children: [
-                  _ProductValue(
-                    label: 'Vente',
-                    value: _formatPrice(product.salePrice),
-                  ),
-                  _ProductValue(
-                    label: 'Achat',
-                    value: _formatPrice(product.purchasePrice),
-                  ),
-                  _ProductValue(label: 'Stock', value: '${product.quantity}'),
-                  _StockBadge(status: product.stockStatus),
-                ],
-              ),
-            ],
-          ),
+          ],
         ),
-      ),
-    );
-  }
-}
-
-class _ProductValue extends StatelessWidget {
-  const _ProductValue({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: Theme.of(context).textTheme.bodySmall),
-        Text(value, style: Theme.of(context).textTheme.titleSmall),
-      ],
-    );
-  }
-}
-
-class _StockBadge extends StatelessWidget {
-  const _StockBadge({required this.status});
-
-  final ProductStockStatus status;
-
-  @override
-  Widget build(BuildContext context) {
-    final (label, background, foreground) = switch (status) {
-      ProductStockStatus.available => (
-        'En stock',
-        const Color(0xFFE5F6EB),
-        AppColors.success,
-      ),
-      ProductStockStatus.low => (
-        'Stock faible',
-        const Color(0xFFFFF2D6),
-        const Color(0xFF9B6700),
-      ),
-      ProductStockStatus.outOfStock => (
-        'Rupture',
-        const Color(0xFFFFE7E7),
-        AppColors.error,
-      ),
-    };
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Text(
-        label,
-        style: Theme.of(context).textTheme.labelSmall
-            ?.copyWith(color: foreground, fontWeight: FontWeight.w700),
-      ),
-    );
-  }
+      ];
+    },
+  );
 }
 
 class _EmptyProducts extends StatelessWidget {
   const _EmptyProducts();
 
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 34),
-      child: Center(
-        child: Column(
-          children: [
-            const Icon(
-              Icons.search_off_rounded,
-              size: 38,
-              color: AppColors.muted,
-            ),
-            const SizedBox(height: 10),
-            Text(
-              'Aucun produit trouvé',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Essayez un autre filtre ou ajoutez un produit.',
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-          ],
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 34),
+    child: Column(
+      children: [
+        Text(
+          'Aucun produit trouvé',
+          style: Theme.of(context).textTheme.titleMedium,
         ),
-      ),
-    );
-  }
+        const SizedBox(height: 4),
+        Text(
+          'Essayez un autre filtre ou ajoutez un produit.',
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodyMedium,
+        ),
+      ],
+    ),
+  );
 }
-
-String _formatPrice(int value) => formatFcfa(value);

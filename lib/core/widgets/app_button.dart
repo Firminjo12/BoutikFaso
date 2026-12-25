@@ -21,9 +21,9 @@ class AppButton extends StatelessWidget {
       icon: Icon(icon ?? Icons.arrow_forward_rounded, size: 18),
       label: Text(label),
       style: FilledButton.styleFrom(
-        minimumSize: const Size(0, 48),
+        minimumSize: const Size(0, 52),
         padding: const EdgeInsets.symmetric(horizontal: 18),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     );
 

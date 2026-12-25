@@ -39,6 +39,8 @@ dependencies:
   dio: ^5.8.0
   flutter_secure_storage: ^11.2.0
   http_parser: ^4.1.2
+  # Condensat du mot de passe pour la connexion hors ligne.
+  crypto: ^3.0.6
 
 dev_dependencies:
   flutter_test:
@@ -72,6 +74,11 @@ flutter:
 
   # For details regarding adding assets from package dependencies, see
   # https://flutter.dev/to/asset-from-package
+
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter-Variable.ttf
 
   # To add custom fonts to your application, add a fonts section here,
   # in this "flutter" section. Each entry in this list should have a

@@ -1,4 +1,14 @@
-enum StockMovementType { entry, exit, loss }
+import '../../../core/utils/formatters.dart';
+
+enum StockMovementType {
+  entry('Entrée'),
+  exit('Sortie'),
+  loss('Perte');
+
+  const StockMovementType(this.label);
+
+  final String label;
+}
 
 class StockMovement {
   const StockMovement({
@@ -18,4 +28,12 @@ class StockMovement {
   final int quantity;
   final DateTime date;
   final String note;
+
+  /// Par exemple `+20 unités`.
+  String get signedQuantity =>
+      '${type == StockMovementType.entry ? '+' : '−'}${formatCount(quantity, 'unité')}';
+
+  /// Par exemple `21 nov. · Réapprovisionnement`.
+  String get summary =>
+      '${formatShortDate(date)} · ${note.isEmpty ? type.label : note}';
 }

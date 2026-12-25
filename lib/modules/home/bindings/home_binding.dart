@@ -14,7 +14,8 @@ class HomeBinding extends AppDataBinding {
     if (!Get.isRegistered<HomeController>()) {
       Get.put<HomeController>(HomeController(), permanent: true);
     }
-    unawaited(Get.find<OfflineSyncService>().syncNow());
+    final sync = Get.find<OfflineSyncService>();
+    unawaited(sync.restorePendingOperations().then((_) => sync.syncNow()));
     unawaited(Get.find<RemoteDataController>().loadFromServer());
   }
 }

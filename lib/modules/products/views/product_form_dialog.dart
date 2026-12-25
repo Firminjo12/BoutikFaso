@@ -1,22 +1,133 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
-import 'package:file_picker/file_picker.dart';
 
+import '../../../core/navigation/app_navigation.dart';
+import '../../../core/routes/app_routes.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/mockup_widgets.dart';
 import '../controllers/products_controller.dart';
 import '../models/product.dart';
 import '../widgets/product_image.dart';
+import 'product_saved_view.dart';
 
-class ProductFormDialog extends StatefulWidget {
+bool get _isDesktop => Get.width >= 900;
+
+/// Ouvre le formulaire : page entière sur mobile, fenêtre sur ordinateur.
+Future<Product?> _openForm([Product? product]) async {
+  if (_isDesktop) {
+    return Get.dialog<Product>(ProductFormDialog(product: product));
+  }
+  final result = await Get.toNamed<dynamic>(
+    AppRoutes.productForm,
+    arguments: product,
+  );
+  return result is Product ? result : null;
+}
+
+Future<void> addProduct() async {
+  final product = await _openForm();
+  if (product == null) return;
+  Get.find<ProductsController>().saveProduct(product);
+  if (_isDesktop) {
+    await Get.dialog<void>(ProductSavedDialog(product: product));
+  } else {
+    await Get.toNamed<dynamic>(AppRoutes.productSaved, arguments: product);
+  }
+}
+
+Future<void> editProduct(Product product) async {
+  final updated = await _openForm(product);
+  if (updated == null) return;
+  Get.find<ProductsController>().saveProduct(updated);
+  Get.snackbar('Produit modifié', 'Les informations ont été mises à jour.');
+}
+
+class ProductFormView extends StatefulWidget {
+  const ProductFormView({super.key});
+
+  @override
+  State<ProductFormView> createState() => _ProductFormViewState();
+}
+
+class _ProductFormViewState extends State<ProductFormView> {
+  final _product = Get.arguments is Product ? Get.arguments as Product : null;
+
+  @override
+  Widget build(BuildContext context) => AppShell(
+    title: _product == null ? 'Ajouter un produit' : 'Modifier un produit',
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
+      child: _ProductForm(product: _product, desktop: false),
+    ),
+  );
+}
+
+class ProductFormDialog extends StatelessWidget {
   const ProductFormDialog({this.product, super.key});
 
   final Product? product;
 
   @override
-  State<ProductFormDialog> createState() => _ProductFormDialogState();
+  Widget build(BuildContext context) => Dialog(
+    backgroundColor: AppColors.surface,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    child: SizedBox(
+      width: 640,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  Icons.inventory_2_outlined,
+                  color: AppColors.primary,
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Text(
+                    product == null
+                        ? 'Ajouter un produit'
+                        : 'Modifier un produit',
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            Text(
+              product == null
+                  ? 'Un nouveau produit prêt à être vendu.'
+                  : 'Mettez à jour les informations du produit.',
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+            const SizedBox(height: 20),
+            _ProductForm(product: product, desktop: true),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
-class _ProductFormDialogState extends State<ProductFormDialog> {
+class _ProductForm extends StatefulWidget {
+  const _ProductForm({required this.product, required this.desktop});
+
+  final Product? product;
+  final bool desktop;
+
+  @override
+  State<_ProductForm> createState() => _ProductFormState();
+}
+
+class _ProductFormState extends State<_ProductForm> {
+  static const _newCategory = '__new_category__';
+
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
   final _skuController = TextEditingController();
@@ -24,8 +135,8 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
   final _saleController = TextEditingController();
   final _quantityController = TextEditingController();
   final _thresholdController = TextEditingController();
-  final _descriptionController = TextEditingController();
-  late String _category;
+  String? _category;
+  int _categoryFieldVersion = 0;
   String? _imagePath;
   Uint8List? _imageBytes;
   String? _imageFilename;
@@ -36,26 +147,17 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
   void initState() {
     super.initState();
     final product = widget.product;
-    _nameController.text = product?.name ?? '';
-    _skuController.text = product?.sku ?? '';
-    _purchaseController.text = product?.purchasePrice.toString() ?? '0';
-    _saleController.text = product?.salePrice.toString() ?? '0';
-    _quantityController.text = product?.quantity.toString() ?? '0';
-    _thresholdController.text = product?.alertThreshold.toString() ?? '5';
-    _descriptionController.text = product?.description ?? '';
-
-    final available = _productsController.categories;
-    if (product != null) {
-      _category = product.category;
-    } else if (available.isNotEmpty) {
-      _category = available.first;
-    } else {
-      _category = 'Sans catégorie';
-    }
-
-    _imagePath = product?.imagePath;
-    _imageBytes = product?.imageBytes;
-    _imageFilename = product?.imageFilename;
+    if (product == null) return;
+    _nameController.text = product.name;
+    _skuController.text = product.sku;
+    _purchaseController.text = formatNumber(product.purchasePrice);
+    _saleController.text = formatNumber(product.salePrice);
+    _quantityController.text = formatNumber(product.quantity);
+    _thresholdController.text = formatNumber(product.alertThreshold);
+    _category = product.category;
+    _imagePath = product.imagePath;
+    _imageBytes = product.imageBytes;
+    _imageFilename = product.imageFilename;
   }
 
   @override
@@ -66,187 +168,113 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     _saleController.dispose();
     _quantityController.dispose();
     _thresholdController.dispose();
-    _descriptionController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final screenWidth = MediaQuery.sizeOf(context).width;
-    final width = screenWidth < 660 ? screenWidth - 40 : 620.0;
     final isEditing = widget.product != null;
-
-    return Dialog(
-      insetPadding: const EdgeInsets.all(20),
-      child: SizedBox(
-        width: width,
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        isEditing
-                            ? 'Modifier un produit'
-                            : 'Ajouter un produit',
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Fermer',
-                      onPressed: Get.back<void>,
-                      icon: const Icon(Icons.close),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Flexible(
-                  child: SingleChildScrollView(
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final twoColumns = constraints.maxWidth > 480;
-                        final fieldWidth = twoColumns
-                            ? (constraints.maxWidth - 12) / 2
-                            : constraints.maxWidth;
-                        return Wrap(
-                          spacing: 12,
-                          runSpacing: 14,
-                          children: [
-                            _imagePicker(constraints.maxWidth),
-                            _field(
-                              width: constraints.maxWidth,
-                              label: 'Nom du produit',
-                              controller: _nameController,
-                              validator: _requiredText,
-                            ),
-                            _categorySelector(fieldWidth),
-                            _field(
-                              width: fieldWidth,
-                              label: 'Code produit / SKU',
-                              controller: _skuController,
-                            ),
-                            _field(
-                              width: fieldWidth,
-                              label: 'Prix d’achat (FCFA)',
-                              controller: _purchaseController,
-                              numeric: true,
-                              validator: _requiredNumber,
-                            ),
-                            _field(
-                              width: fieldWidth,
-                              label: 'Prix de vente (FCFA)',
-                              controller: _saleController,
-                              numeric: true,
-                              validator: _requiredNumber,
-                            ),
-                            _field(
-                              width: fieldWidth,
-                              label: isEditing
-                                  ? 'Quantité en stock'
-                                  : 'Quantité initiale',
-                              controller: _quantityController,
-                              numeric: true,
-                              validator: _requiredNumber,
-                            ),
-                            _field(
-                              width: fieldWidth,
-                              label: 'Seuil d’alerte',
-                              controller: _thresholdController,
-                              numeric: true,
-                              validator: _requiredNumber,
-                            ),
-                            _field(
-                              width: constraints.maxWidth,
-                              label: 'Description (facultative)',
-                              controller: _descriptionController,
-                              maxLines: 3,
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: Get.back<void>,
-                      child: const Text('Annuler'),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton.icon(
-                      onPressed: _save,
-                      icon: const Icon(Icons.check, size: 18),
-                      label: Text(
-                        isEditing ? 'Enregistrer' : 'Ajouter le produit',
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+    final desktop = widget.desktop;
+    final gap = SizedBox(height: desktop ? 20 : 16);
+    return Form(
+      key: _formKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!desktop) ...[_photoCard(), gap],
+          _field(
+            label: 'Nom du produit *',
+            hint: 'Ex. : Riz local · 5 kg',
+            controller: _nameController,
+            validator: (value) => value == null || value.trim().isEmpty
+                ? 'Ce champ est obligatoire'
+                : null,
+          ),
+          gap,
+          LabeledField(label: 'Catégorie *', child: _categorySelector()),
+          gap,
+          _pair(
+            _numberField('Prix d’achat (FCFA)', _purchaseController, '0'),
+            _numberField('Prix de vente (FCFA)', _saleController, '0'),
+          ),
+          gap,
+          _pair(
+            _numberField(
+              isEditing ? 'Quantité en stock' : 'Quantité initiale',
+              _quantityController,
+              '0',
+            ),
+            _numberField('Seuil d’alerte', _thresholdController, '5'),
+          ),
+          gap,
+          _field(
+            label: 'Code produit',
+            hint: 'Ex. : RIZ-005',
+            controller: _skuController,
+          ),
+          gap,
+          FilledButton(
+            onPressed: _save,
+            child: Text(
+              isEditing
+                  ? 'Enregistrer les modifications'
+                  : 'Enregistrer le produit',
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _categorySelector(double width) {
-    return SizedBox(
-      width: width,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Obx(() {
-              final catList = _productsController.categories.toList();
-              if (!catList.contains('Sans catégorie')) {
-                catList.insert(0, 'Sans catégorie');
-              }
-              final selectedValue = catList.contains(_category)
-                  ? _category
-                  : catList.first;
-              return DropdownButtonFormField<String>(
-                key: ValueKey('${catList.length}_$selectedValue'),
-                initialValue: selectedValue,
-                decoration: const InputDecoration(
-                  labelText: 'Catégorie',
-                ),
-                items: [
-                  for (final cat in catList)
-                    DropdownMenuItem(
-                      value: cat,
-                      child: Text(cat),
-                    ),
-                ],
-                onChanged: (value) {
-                  if (value != null) {
-                    setState(() => _category = value);
-                  }
-                },
-                validator: (value) =>
-                    value == null || value.isEmpty ? 'Choisissez une catégorie' : null,
-              );
-            }),
-          ),
-          const SizedBox(width: 4),
-          IconButton(
-            tooltip: 'Ajouter une catégorie',
-            icon: const Icon(Icons.add_circle_outline),
-            onPressed: _showAddCategoryDialog,
-          ),
+          if (desktop) ...[
+            gap,
+            OutlinedButton(
+              onPressed: Get.back<void>,
+              child: const Text('Annuler'),
+            ),
+          ],
         ],
       ),
     );
   }
+
+  Widget _pair(Widget first, Widget second) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Expanded(child: first),
+      SizedBox(width: widget.desktop ? 16 : 12),
+      Expanded(child: second),
+    ],
+  );
+
+  Widget _categorySelector() => Obx(() {
+    final categories = _productsController.categories.toList();
+    final current = _category;
+    if (current != null && !categories.contains(current)) {
+      categories.insert(0, current);
+    }
+    return AppDropdown<String>(
+      key: ValueKey(_categoryFieldVersion),
+      value: current,
+      hint: 'Choisir une catégorie',
+      items: [
+        for (final category in categories)
+          DropdownMenuItem(value: category, child: Text(category)),
+        const DropdownMenuItem(
+          value: _newCategory,
+          child: Text(
+            'Nouvelle catégorie…',
+            style: TextStyle(color: AppColors.primary),
+          ),
+        ),
+      ],
+      onChanged: (value) {
+        if (value == _newCategory) {
+          _showAddCategoryDialog();
+        } else {
+          setState(() => _category = value);
+        }
+      },
+      validator: (value) => value == null || value == _newCategory
+          ? 'Choisissez une catégorie'
+          : null,
+    );
+  });
 
   Future<void> _showAddCategoryDialog() async {
     final textController = TextEditingController();
@@ -280,74 +308,80 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     );
     if (newCategory != null && newCategory.isNotEmpty) {
       _productsController.addCategory(newCategory);
-      setState(() {
-        _category = newCategory;
-      });
+      _category = newCategory;
     }
+    // Reconstruit la liste même après annulation, pour quitter l’entrée
+    // « Nouvelle catégorie ».
+    if (mounted) setState(() => _categoryFieldVersion++);
   }
 
-  Widget _imagePicker(double width) => SizedBox(
-    width: width,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('Photo du produit'),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: SizedBox(
-                width: 86,
-                height: 86,
-                child: ProductImage(
-                  imagePath: _imagePath,
-                  imageBytes: _imageBytes,
-                  placeholder: Container(
-                    color: const Color(0xFFF0F4F1),
-                    child: const Icon(Icons.add_a_photo_outlined, size: 30),
-                  ),
-                ),
+  Widget _photoCard() {
+    final hasImage = _imagePath != null || _imageBytes != null;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: _pickImage,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: hasImage
+                    ? ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: SizedBox.square(
+                          dimension: 86,
+                          child: ProductImage(
+                            imagePath: _imagePath,
+                            imageBytes: _imageBytes,
+                            placeholder: const Icon(
+                              Icons.inventory_2_outlined,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        ),
+                      )
+                    : const Icon(
+                        Icons.inventory_2_outlined,
+                        color: AppColors.primary,
+                      ),
               ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
+              const SizedBox(height: 12),
+              Row(
                 children: [
-                  OutlinedButton.icon(
-                    onPressed: _pickImage,
-                    icon: const Icon(Icons.photo_library_outlined),
-                    label: Text(
-                      _imagePath == null && _imageBytes == null
-                          ? 'Choisir une image'
-                          : 'Changer',
+                  Expanded(
+                    child: Text(
+                      hasImage ? 'Changer la photo' : 'Ajouter une photo',
+                      style: Theme.of(context).textTheme.titleSmall
+                          ?.copyWith(color: AppColors.primary),
                     ),
                   ),
-                  if (_imagePath != null || _imageBytes != null)
-                    TextButton.icon(
-                      onPressed: () => setState(() {
+                  if (hasImage)
+                    InkWell(
+                      onTap: () => setState(() {
                         _imagePath = null;
                         _imageBytes = null;
                         _imageFilename = null;
                       }),
-                      icon: const Icon(Icons.delete_outline),
-                      label: const Text('Retirer'),
+                      child: const Text(
+                        'Retirer',
+                        style: TextStyle(color: AppColors.error, fontSize: 14),
+                      ),
                     ),
                 ],
               ),
-            ),
-          ],
+              const SizedBox(height: 12),
+              Text(
+                'Facultatif · Une photo facilite la vente.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
         ),
-        const SizedBox(height: 8),
-        Text(
-          'Formats acceptés : JPG, PNG ou WebP.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 
   Future<void> _pickImage() async {
     final files = await FilePicker.pickFiles(
@@ -367,40 +401,32 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     }
   }
 
+  Widget _numberField(
+    String label,
+    TextEditingController controller,
+    String hint,
+  ) => _field(label: label, hint: hint, controller: controller, numeric: true);
+
   Widget _field({
-    required double width,
     required String label,
+    required String hint,
     required TextEditingController controller,
     String? Function(String?)? validator,
     bool numeric = false,
-    int maxLines = 1,
-  }) => SizedBox(
-    width: width,
+  }) => LabeledField(
+    label: label,
     child: TextFormField(
       controller: controller,
       keyboardType: numeric ? TextInputType.number : TextInputType.text,
-      inputFormatters: numeric
-          ? [FilteringTextInputFormatter.digitsOnly]
-          : null,
+      inputFormatters: numeric ? [_ThousandsFormatter()] : null,
       validator: validator,
-      maxLines: maxLines,
-      decoration: InputDecoration(labelText: label),
+      decoration: InputDecoration(hintText: hint),
     ),
   );
 
-  String? _requiredText(String? value) =>
-      value == null || value.trim().isEmpty ? 'Ce champ est obligatoire' : null;
-
-  String? _requiredNumber(String? value) {
-    if (value == null || value.trim().isEmpty) {
-      return 'Ce champ est obligatoire';
-    }
-    final number = int.tryParse(value);
-    if (number == null || number < 0) {
-      return 'Entrez un nombre entier valide (>= 0)';
-    }
-    return null;
-  }
+  /// Un champ laissé vide prend la valeur affichée en indication.
+  static int _number(TextEditingController controller, int fallback) =>
+      int.tryParse(controller.text.replaceAll(' ', '')) ?? fallback;
 
   void _save() {
     if (!_formKey.currentState!.validate()) return;
@@ -408,17 +434,45 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     final product = Product(
       id: previous?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
       name: _nameController.text.trim(),
-      category: _category,
+      category: _category!,
       sku: _skuController.text.trim(),
-      purchasePrice: int.parse(_purchaseController.text),
-      salePrice: int.parse(_saleController.text),
-      quantity: int.parse(_quantityController.text),
-      alertThreshold: int.parse(_thresholdController.text),
-      description: _descriptionController.text.trim(),
+      purchasePrice: _number(_purchaseController, 0),
+      salePrice: _number(_saleController, 0),
+      quantity: _number(_quantityController, 0),
+      alertThreshold: _number(_thresholdController, 5),
+      description: previous?.description ?? '',
       imagePath: _imagePath,
       imageBytes: _imageBytes,
       imageFilename: _imageFilename,
     );
-    Get.back<Product>(result: product);
+    Get.back<dynamic>(result: product);
+  }
+}
+
+/// N’accepte que des chiffres et les groupe par milliers (`5 600`).
+class _ThousandsFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final digits = newValue.text.replaceAll(RegExp(r'\D'), '');
+    if (digits.isEmpty) return TextEditingValue.empty;
+    if (digits.length > 12) return oldValue;
+    final text = formatNumber(int.parse(digits));
+    // Replace le curseur après le même nombre de chiffres qu’avant.
+    final end = newValue.selection.end.clamp(0, newValue.text.length);
+    final digitsAfter = newValue.text
+        .substring(end)
+        .replaceAll(RegExp(r'\D'), '')
+        .length;
+    var offset = text.length;
+    for (var remaining = digitsAfter; remaining > 0 && offset > 0; offset--) {
+      if (text[offset - 1] != ' ') remaining--;
+    }
+    return TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: offset),
+    );
   }
 }

@@ -2,7 +2,16 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'offline_accounts.dart';
+
 class ApiClient {
+  /// L’application reste utilisable sans service distant pendant la phase
+  /// frontend. Passer `--dart-define=LOCAL_ONLY_MODE=false` pour activer l’API.
+  static const bool localOnlyMode = bool.fromEnvironment(
+    'LOCAL_ONLY_MODE',
+    defaultValue: true,
+  );
+
   ApiClient._() {
     dio = Dio(
       BaseOptions(
@@ -16,6 +25,15 @@ class ApiClient {
     dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
+          if (localOnlyMode) {
+            handler.reject(
+              DioException.connectionError(
+                requestOptions: options,
+                reason: 'Mode local actif : aucun serveur API n’est configuré.',
+              ),
+            );
+            return;
+          }
           final token = await storage.read(key: _accessKey);
           if (token != null && token.isNotEmpty) {
             options.headers['Authorization'] = 'Bearer $token';
@@ -64,9 +82,11 @@ class ApiClient {
   static const _refreshKey = 'boutik_faso.refresh_token';
   static const _merchantKey = 'boutik_faso.active_merchant';
   static const _accountKey = 'boutik_faso.account_id';
+  static const _localMerchantNameKey = 'boutik_faso.local_merchant_name';
   static const _storage = FlutterSecureStorage();
   static final ApiClient instance = ApiClient._();
   final FlutterSecureStorage storage = _storage;
+  final offlineAccounts = const OfflineAccounts(_storage);
   late final Dio dio;
   Future<bool>? _refreshInFlight;
 
@@ -148,12 +168,39 @@ class ApiClient {
   Future<void> setAccountId(String id) =>
       storage.write(key: _accountKey, value: id);
 
+  Future<void> startLocalSession({required String merchantName}) async {
+    const merchantId = 'local-demo-merchant';
+    const accountId = 'local-demo-account';
+    await storage.write(key: _accessKey, value: 'local-demo-session');
+    await storage.write(key: _merchantKey, value: merchantId);
+    await storage.write(key: _accountKey, value: accountId);
+    await storage.write(key: _localMerchantNameKey, value: merchantName);
+    _activeMerchantId = merchantId;
+  }
+
+  Future<String?> get localMerchantName =>
+      storage.read(key: _localMerchantNameKey);
+
   Future<void> clearSession() async {
     _activeMerchantId = null;
     await storage.delete(key: _accessKey);
     await storage.delete(key: _refreshKey);
     await storage.delete(key: _merchantKey);
     await storage.delete(key: _accountKey);
+    await storage.delete(key: _localMerchantNameKey);
+  }
+
+  /// Rouvre la boutique d’un compte vérifié hors ligne. Sans jeton, le serveur
+  /// demandera une connexion avant d’accepter les opérations en attente.
+  Future<void> resumeOffline(OfflineAccount account) async {
+    if (localOnlyMode) {
+      await startLocalSession(merchantName: account.merchantName);
+      return;
+    }
+    if (await accountId != account.accountId) await clearSession();
+    await setAccountId(account.accountId);
+    await setMerchantId(account.merchantId);
+    selectMerchant(account.merchantId);
   }
 
   String get merchantPath {

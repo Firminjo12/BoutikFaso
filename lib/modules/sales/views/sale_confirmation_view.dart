@@ -1,14 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../core/api/offline_sync_service.dart';
 import '../../../core/navigation/app_navigation.dart';
 import '../../../core/routes/app_routes.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
-import '../../../core/widgets/app_button.dart';
-import '../../../core/widgets/section_card.dart';
+import '../../../core/widgets/mockup_widgets.dart';
+import '../../clients/models/client.dart';
+import '../../clients/widgets/debt_widgets.dart';
 import '../controllers/sales_controller.dart';
 import '../models/sale.dart';
+import 'sale_receipt_view.dart';
 
 class SaleConfirmationView extends GetView<SalesController> {
   const SaleConfirmationView({super.key});
@@ -17,236 +20,229 @@ class SaleConfirmationView extends GetView<SalesController> {
   Widget build(BuildContext context) {
     final arguments = Get.arguments;
     final sale = arguments is Sale ? arguments : controller.sales.firstOrNull;
+    final credit = sale?.paymentMethod == PaymentMethod.credit;
     return AppShell(
-      title: 'Vente enregistrée',
+      title: credit ? 'Dette créée' : 'Vente enregistrée',
+      mobileTab: credit ? AppRoutes.debts : null,
       child: sale == null
           ? const Center(child: Text('Aucune vente à afficher.'))
-          : LayoutBuilder(
-              builder: (context, constraints) => SingleChildScrollView(
-                padding: const EdgeInsets.all(20),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 620),
-                    child: Column(
-                      children: [
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(22),
-                          decoration: BoxDecoration(
-                            color: AppColors.surfaceTint,
-                            borderRadius: BorderRadius.circular(18),
-                          ),
-                          child: Column(
-                            children: [
-                              const CircleAvatar(
-                                radius: 28,
-                                backgroundColor: AppColors.primary,
-                                child: Icon(
-                                  Icons.check,
-                                  color: Colors.white,
-                                  size: 30,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              Text(
-                                'Vente enregistrée avec succès',
-                                textAlign: TextAlign.center,
-                                style: Theme.of(context).textTheme.titleLarge,
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Reçu ${sale.receiptNumber}',
-                                style: Theme.of(context).textTheme.bodyMedium,
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        SectionCard(
-                          title: 'Détails du paiement',
-                          child: Column(
-                            children: [
-                              _DetailRow(
-                                label:
-                                    sale.paymentMethod == PaymentMethod.credit
-                                    ? 'Montant à régler'
-                                    : 'Total de la vente',
-                                value: _formatFcfa(sale.total),
-                                emphasize: true,
-                              ),
-                              if (sale.amountReceived != null) ...[
-                                const SizedBox(height: 8),
-                                _DetailRow(
-                                  label: 'Montant reçu',
-                                  value: _formatFcfa(sale.amountReceived!),
-                                ),
-                                const SizedBox(height: 8),
-                                _DetailRow(
-                                  label: 'Monnaie à rendre',
-                                  value: _formatFcfa(sale.changeDue ?? 0),
-                                ),
-                              ],
-                              const Divider(height: 20),
-                              _DetailRow(
-                                label: 'Mode de paiement',
-                                value: sale.paymentMethod.label,
-                              ),
-                              if (sale.clientName != null) ...[
-                                const SizedBox(height: 8),
-                                _DetailRow(
-                                  label: 'Client',
-                                  value: sale.clientName!,
-                                ),
-                                const SizedBox(height: 8),
-                                _DetailRow(
-                                  label: 'Solde ajouté aux dettes',
-                                  value: _formatFcfa(sale.total),
-                                ),
-                              ],
-                              const SizedBox(height: 8),
-                              _DetailRow(
-                                label: 'Date',
-                                value: _formatDate(sale.date),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        SectionCard(
-                          title: 'Articles vendus (${sale.lines.length})',
-                          child: Column(
-                            children: [
-                              for (
-                                var index = 0;
-                                index < sale.lines.length;
-                                index++
-                              ) ...[
-                                if (index > 0) const Divider(height: 18),
-                                _SaleLineRow(line: sale.lines[index]),
-                              ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 18),
-                        if (constraints.maxWidth > 500)
-                          Row(
-                            children: [
-                              Expanded(
-                                child: OutlinedButton.icon(
-                                  onPressed: () => Get.toNamed<void>(
-                                    AppRoutes.saleReceipt,
-                                    arguments: sale,
-                                  ),
-                                  icon: const Icon(Icons.receipt_long_outlined),
-                                  label: const Text('Voir le reçu'),
-                                  style: OutlinedButton.styleFrom(
-                                    minimumSize: const Size(0, 48),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: AppButton(
-                                  label: 'Nouvelle vente',
-                                  icon: Icons.add_shopping_cart,
-                                  expanded: true,
-                                  onPressed: () =>
-                                      Get.offNamed<void>(AppRoutes.sales),
-                                ),
-                              ),
-                            ],
-                          )
-                        else
-                          Column(
-                            children: [
-                              AppButton(
-                                label: 'Nouvelle vente',
-                                icon: Icons.add_shopping_cart,
-                                expanded: true,
-                                onPressed: () =>
-                                    Get.offNamed<void>(AppRoutes.sales),
-                              ),
-                              const SizedBox(height: 8),
-                              SizedBox(
-                                width: double.infinity,
-                                child: OutlinedButton.icon(
-                                  onPressed: () => Get.toNamed<void>(
-                                    AppRoutes.saleReceipt,
-                                    arguments: sale,
-                                  ),
-                                  icon: const Icon(Icons.receipt_long_outlined),
-                                  label: const Text('Voir le reçu'),
-                                  style: OutlinedButton.styleFrom(
-                                    minimumSize: const Size(0, 48),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+          : credit
+          ? _CreditSale(sale: sale)
+          : Obx(
+              () => sale.pending && Get.find<OfflineSyncService>().offline.value
+                  ? _OfflineSale(sale: sale)
+                  : _PaidSale(sale: sale),
             ),
     );
   }
 }
 
-class _DetailRow extends StatelessWidget {
-  const _DetailRow({
-    required this.label,
-    required this.value,
-    this.emphasize = false,
-  });
+class _CreditSale extends StatelessWidget {
+  const _CreditSale({required this.sale});
 
-  final String label;
-  final String value;
-  final bool emphasize;
+  final Sale sale;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
+    const gap = SizedBox(height: 16);
+    final text = Theme.of(context).textTheme;
+    final dueDate = sale.dueDate;
+    return MobileColumn(
       children: [
-        Expanded(
-          child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
+        const Align(
+          alignment: Alignment.centerLeft,
+          child: Icon(Icons.check, color: AppColors.primary),
         ),
+        gap,
         Text(
-          value,
-          style: emphasize
-              ? Theme.of(context).textTheme.titleLarge
-                    ?.copyWith(color: AppColors.primary)
-              : Theme.of(context).textTheme.titleSmall,
+          'La dette est enregistrée.',
+          style: text.headlineSmall?.copyWith(color: AppColors.primaryDark),
         ),
-      ],
-    );
-  }
-}
-
-class _SaleLineRow extends StatelessWidget {
-  const _SaleLineRow({required this.line});
-
-  final SaleLine line;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            '${line.productName} × ${line.quantity}',
-            style: Theme.of(context).textTheme.bodyLarge,
+        gap,
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(sale.clientName ?? 'Client', style: text.titleLarge),
+                const SizedBox(height: 12),
+                BigAmount(sale.total),
+                const SizedBox(height: 12),
+                if (dueDate != null) ...[
+                  Text(
+                    'À rembourser avant le ${formatFullDate(dueDate)}',
+                    style: text.bodyMedium,
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                const DebtStatusTag(DebtStatus.unpaid),
+              ],
+            ),
           ),
         ),
+        gap,
+        if (sale.pending) ...[
+          const AppNotice(
+            title: 'Enregistré sur cet appareil',
+            message: 'La créance attend la confirmation du serveur.',
+          ),
+          gap,
+        ],
         Text(
-          _formatFcfa(line.total),
-          style: Theme.of(context).textTheme.titleSmall,
+          'Le stock a été décrémenté. Votre caisse espèces reste inchangée.',
+          style: text.bodyMedium,
+        ),
+        gap,
+        FilledButton(
+          onPressed: () => Get.offAllNamed<void>(AppRoutes.debts),
+          child: const Text('Voir le carnet de dettes'),
+        ),
+        gap,
+        OutlinedButton(
+          onPressed: () => Get.offAllNamed<void>(AppRoutes.sales),
+          child: const Text('Nouvelle vente'),
         ),
       ],
     );
   }
 }
 
-String _formatFcfa(int value) => formatFcfa(value);
+class _OfflineSale extends StatelessWidget {
+  const _OfflineSale({required this.sale});
 
-String _formatDate(DateTime date) => formatDateTime(date);
+  final Sale sale;
+
+  @override
+  Widget build(BuildContext context) {
+    const gap = SizedBox(height: 16);
+    final text = Theme.of(context).textTheme;
+    final pending = Get.find<OfflineSyncService>().pendingCount;
+    return MobileColumn(
+      children: [
+        const Align(
+          alignment: Alignment.centerLeft,
+          child: Icon(Icons.check, color: AppColors.primary),
+        ),
+        gap,
+        Text(
+          'Vente enregistrée\nsur cet appareil',
+          style: text.headlineSmall?.copyWith(color: AppColors.primaryDark),
+        ),
+        gap,
+        BigAmount(sale.total),
+        gap,
+        Text(sale.summary, style: text.bodyMedium),
+        gap,
+        Obx(
+          () => AppNotice(
+            title: '${formatCount(pending.value, 'opération')} en attente',
+            message: 'Cette vente n’est pas encore synchronisée.',
+          ),
+        ),
+        gap,
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'La caisse et le stock locaux sont à jour.',
+                  style: text.titleMedium,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Attendez la confirmation du serveur avant de considérer '
+                  'cette vente comme synchronisée.',
+                  style: text.bodyMedium,
+                ),
+              ],
+            ),
+          ),
+        ),
+        gap,
+        FilledButton(
+          onPressed: () => Get.toNamed<void>(AppRoutes.sync),
+          child: const Text('Voir les opérations en attente'),
+        ),
+        gap,
+        OutlinedButton(
+          onPressed: () => Get.offAllNamed<void>(AppRoutes.sales),
+          child: const Text('Nouvelle vente'),
+        ),
+      ],
+    );
+  }
+}
+
+class _PaidSale extends StatelessWidget {
+  const _PaidSale({required this.sale});
+
+  final Sale sale;
+
+  @override
+  Widget build(BuildContext context) {
+    const gap = SizedBox(height: 16);
+    final text = Theme.of(context).textTheme;
+    return MobileColumn(
+      top: 46,
+      children: [
+        const Icon(Icons.check, color: AppColors.primary),
+        gap,
+        Text(
+          'Vente enregistrée\navec succès',
+          textAlign: TextAlign.center,
+          style: text.headlineSmall?.copyWith(color: AppColors.primaryDark),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          'Merci ! Votre caisse et votre stock sont à jour sur cet appareil.',
+          textAlign: TextAlign.center,
+          style: text.bodyMedium,
+        ),
+        const SizedBox(height: 28),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                BigAmount(sale.total, alignment: Alignment.center),
+                const SizedBox(height: 12),
+                Text(
+                  sale.summary,
+                  textAlign: TextAlign.center,
+                  style: text.bodyMedium,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Vente #${sale.receiptNumber} · ${formatDate(sale.date)}, ${formatTime(sale.date)}',
+                  textAlign: TextAlign.center,
+                  style: text.bodySmall,
+                ),
+              ],
+            ),
+          ),
+        ),
+        gap,
+        if (sale.pending) ...[const AppNotice.savedLocally(), gap],
+        FilledButton(
+          onPressed: () => Get.offAllNamed<void>(AppRoutes.sales),
+          child: const Text('Nouvelle vente'),
+        ),
+        gap,
+        OutlinedButton(
+          onPressed: () =>
+              Get.toNamed<void>(AppRoutes.saleReceipt, arguments: sale),
+          child: const Text('Voir le reçu'),
+        ),
+        gap,
+        OutlinedButton(
+          style: OutlinedButton.styleFrom(side: BorderSide.none),
+          onPressed: () => shareReceipt(sale),
+          child: const Text('Partager le reçu'),
+        ),
+      ],
+    );
+  }
+}

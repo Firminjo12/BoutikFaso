@@ -1,6 +1,10 @@
 abstract final class AppRoutes {
   static const welcome = '/';
   static const auth = '/auth';
+  static const login = '/login';
+  static const register = '/register';
+  static const passwordRecovery = '/password-recovery';
+  static const shopSetup = '/shop-setup';
   static const createMerchant = '/create-merchant';
   static const forgotPassword = '/forgot-password';
   static const offlineLogin = '/offline-login';
@@ -8,16 +12,27 @@ abstract final class AppRoutes {
   static const sales = '/sales';
   static const products = '/products';
   static const productDetails = '/products/details';
+  static const productForm = '/products/form';
+  static const productSaved = '/products/saved';
   static const stock = '/stock';
+  static const stockMovement = '/stock/movement';
   static const clients = '/clients';
+  static const clientForm = '/clients/form';
   static const debts = '/debts';
   static const expenses = '/expenses';
+  static const expenseForm = '/expenses/form';
   static const reports = '/reports';
   static const settings = '/settings';
   static const menu = '/menu';
   static const notifications = '/notifications';
   static const sync = '/sync';
   static const basket = '/basket';
+  static const payment = '/sales/payment';
+  static const creditClient = '/sales/credit/client';
+  static const creditSale = '/sales/credit';
+  static const debtDetail = '/debts/detail';
+  static const repayment = '/debts/repayment';
+  static const repaymentConfirmation = '/debts/repayment/confirmation';
   static const saleConfirmation = '/sales/confirmation';
   static const saleReceipt = '/sales/receipt';
 }

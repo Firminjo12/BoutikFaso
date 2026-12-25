@@ -32,6 +32,8 @@ class StockController extends GetxController {
 
   int get todayExitUnits => _todayUnits(StockMovementType.exit);
 
+  int get todayLossUnits => _todayUnits(StockMovementType.loss);
+
   int _todayUnits(StockMovementType type) {
     final now = DateTime.now();
     return movements

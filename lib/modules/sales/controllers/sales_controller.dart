@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:dio/dio.dart';
 import 'package:get/get.dart';
 
@@ -25,9 +27,48 @@ class SalesController extends GetxController {
   final ClientsController clientsController;
   final sales = <Sale>[].obs;
 
+  /// Numéro affiché pour la prochaine vente, par exemple `BF-0249`.
+  String get nextReceiptNumber {
+    final pattern = RegExp(r'^BF-(\d+)$');
+    final last = sales.fold(0, (highest, sale) {
+      final match = pattern.firstMatch(sale.receiptNumber);
+      return max(highest, int.tryParse(match?.group(1) ?? '') ?? 0);
+    });
+    return 'BF-${'${last + 1}'.padLeft(4, '0')}';
+  }
+
+  /// Répercute une vente locale sur le stock, les ventes et le client.
+  void applyLocalSale(String operationId, Sale sale) {
+    for (final line in sale.lines) {
+      productsController.adjustProductStock(line.productId, -line.quantity);
+      stockController.movements.insert(
+        0,
+        StockMovement(
+          id: '$operationId-${line.productId}',
+          productId: line.productId,
+          productName: line.productName,
+          type: StockMovementType.exit,
+          quantity: line.quantity,
+          date: sale.date,
+          note: 'Produit vendu',
+        ),
+      );
+    }
+    sales.insert(0, sale);
+    final clientId = sale.clientId;
+    if (clientId == null) return;
+    if (sale.paymentMethod == PaymentMethod.credit) {
+      clientsController.registerCreditSale(clientId, sale);
+    } else {
+      clientsController.registerPaidSale(clientId, sale);
+    }
+  }
+
   Future<Sale?> completeSale(CheckoutPayment payment) async {
     final cartLines = cartController.lines;
-    if (cartLines.isEmpty) return null;
+    if (cartLines.isEmpty || cartController.discountTooHigh) return null;
+    final discount = cartController.discount.value;
+    final total = cartController.total;
     final client = payment.clientId == null
         ? null
         : clientsController.clientById(payment.clientId);
@@ -67,6 +108,7 @@ class SalesController extends GetxController {
         data: {
           ...?(clientId == null ? null : {'client_id': clientId}),
           'payment_method': method,
+          'discount_amount': discount,
           'lines': [
             for (var index = 0; index < cartLines.length; index++)
               {
@@ -94,74 +136,51 @@ class SalesController extends GetxController {
           );
           return null;
         }
-        final occurredAt = DateTime.now();
-        final localClientId = clientId ?? client?.id;
-        await sync.enqueue(
-          'sale.create',
-          {
-            'client_id': ?clientId,
-            'payment_method': method,
-            'lines': [
-              for (var index = 0; index < cartLines.length; index++)
-                {
-                  'product_id': productIds[index],
-                  'quantity': cartLines[index].quantity,
-                },
-            ],
-          },
-          operationId: operationId,
-          occurredAt: occurredAt,
-        );
         final localSale = Sale(
-          receiptNumber:
-              'BF-LOCAL-${operationId.substring(0, 8).toUpperCase()}',
-          date: occurredAt,
+          receiptNumber: nextReceiptNumber,
+          date: DateTime.now(),
           paymentMethod: payment.method,
           lines: [
             for (var index = 0; index < cartLines.length; index++)
               SaleLine(
-                productId: productIds[index] ?? cartLines[index].product.id,
+                productId: productIds[index]!,
                 productName: cartLines[index].product.name,
                 quantity: cartLines[index].quantity,
                 unitPrice: cartLines[index].product.salePrice,
                 purchasePrice: cartLines[index].product.purchasePrice,
               ),
           ],
-          total: cartLines.fold(0, (sum, line) => sum + line.total),
-          clientId: localClientId,
+          total: total,
+          discount: discount,
+          pending: true,
+          clientId: client?.id,
           clientName: client?.name,
           amountReceived: payment.amountReceived,
+          dueDate: payment.dueDate,
+          note: payment.note,
         );
-        for (var index = 0; index < cartLines.length; index++) {
-          final line = cartLines[index];
-          final productId = productIds[index]!;
-          productsController.adjustProductStock(productId, -line.quantity);
-          stockController.movements.insert(
-            0,
-            StockMovement(
-              id: '$operationId-$productId',
-              productId: productId,
-              productName: line.product.name,
-              type: StockMovementType.exit,
-              quantity: line.quantity,
-              date: occurredAt,
-              note: 'Vente hors ligne · ${localSale.receiptNumber}',
-            ),
-          );
-        }
-        sales.insert(0, localSale);
-        if (localClientId != null) {
-          if (payment.method == PaymentMethod.credit) {
-            clientsController.registerCreditSale(localClientId, localSale);
-          } else {
-            clientsController.registerPaidSale(localClientId, localSale);
-          }
-        }
+        await sync.enqueue(
+          'sale.create',
+          {
+            'client_id': ?clientId,
+            'payment_method': method,
+            'discount_amount': discount,
+            'lines': [
+              for (final line in localSale.lines)
+                {'product_id': line.productId, 'quantity': line.quantity},
+            ],
+            // Relus au redémarrage ; le serveur ignore ces champs.
+            'local_receipt_number': localSale.receiptNumber,
+            'local_amount_received': ?payment.amountReceived,
+            'local_due_date': ?payment.dueDate?.toIso8601String(),
+            'local_note': payment.note,
+            'local_total': total,
+          },
+          operationId: operationId,
+          occurredAt: localSale.date,
+        );
+        applyLocalSale(operationId, localSale);
         cartController.clear();
-        Get.snackbar(
-          'Vente enregistrée hors ligne',
-          'Elle sera synchronisée au retour du réseau.',
-        );
         return localSale;
       }
       final data = e.response?.data;

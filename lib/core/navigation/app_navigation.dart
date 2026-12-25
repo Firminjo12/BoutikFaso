@@ -3,35 +3,48 @@ import 'package:get/get.dart';
 
 import '../routes/app_routes.dart';
 import '../theme/app_theme.dart';
-import '../widgets/section_card.dart';
 import '../api/remote_data_controller.dart';
 import '../api/offline_sync_service.dart';
+import '../api/api_client.dart';
+import '../../modules/products/controllers/products_controller.dart';
 import '../../modules/notifications/controllers/notifications_controller.dart';
 import 'navigation_item.dart';
 
 class AppShell extends StatelessWidget {
-  const AppShell({required this.title, required this.child, super.key});
+  const AppShell({
+    required this.title,
+    required this.child,
+    this.mobileTab,
+    super.key,
+  });
 
   final String title;
   final Widget child;
 
+  /// Onglet mobile à surligner quand la route ne suffit pas à le déduire.
+  final String? mobileTab;
+
   static const _desktopItems = <NavigationItem>[
-    NavigationItem('Tableau de bord', Icons.dashboard_outlined, '/dashboard'),
-    NavigationItem('Caisse', Icons.point_of_sale_outlined, '/sales'),
+    NavigationItem('Tableau de bord', Icons.home_outlined, '/dashboard'),
+    NavigationItem('Caisse', Icons.account_balance_wallet_outlined, '/sales'),
     NavigationItem('Produits', Icons.inventory_2_outlined, '/products'),
-    NavigationItem('Stock', Icons.warehouse_outlined, '/stock'),
+    NavigationItem('Stock', Icons.inventory_2_outlined, '/stock'),
     NavigationItem('Clients', Icons.people_outline, '/clients'),
-    NavigationItem('Dettes', Icons.account_balance_wallet_outlined, '/debts'),
-    NavigationItem('Dépenses', Icons.receipt_long_outlined, '/expenses'),
+    NavigationItem('Dettes', Icons.receipt_long_outlined, '/debts'),
+    NavigationItem(
+      'Dépenses',
+      Icons.account_balance_wallet_outlined,
+      '/expenses',
+    ),
     NavigationItem('Rapports', Icons.bar_chart_outlined, '/reports'),
     NavigationItem('Paramètres', Icons.settings_outlined, '/settings'),
   ];
 
   static const _mobileItems = <NavigationItem>[
     NavigationItem('Accueil', Icons.home_outlined, '/dashboard'),
-    NavigationItem('Stock', Icons.warehouse_outlined, '/stock'),
-    NavigationItem('Caisse', Icons.point_of_sale_outlined, '/sales'),
-    NavigationItem('Dettes', Icons.account_balance_wallet_outlined, '/debts'),
+    NavigationItem('Stock', Icons.inventory_2_outlined, '/stock'),
+    NavigationItem('Caisse', Icons.account_balance_wallet_outlined, '/sales'),
+    NavigationItem('Dettes', Icons.receipt_long_outlined, '/debts'),
     NavigationItem('Menu', Icons.menu_rounded, '/menu'),
   ];
 
@@ -53,8 +66,12 @@ class AppShell extends StatelessWidget {
               Expanded(
                 child: Column(
                   children: [
-                    _DesktopHeader(title: title),
+                    const _DesktopHeader(),
                     const Divider(height: 1),
+                    if (!_desktopItems.any(
+                      (item) => item.route == currentRoute,
+                    ))
+                      _DesktopSubpageTitle(title: title),
                     Expanded(child: child),
                   ],
                 ),
@@ -66,62 +83,123 @@ class AppShell extends StatelessWidget {
     }
 
     final selectedIndex = _mobileItems.indexWhere(
-      (item) => item.route == currentRoute,
+      (item) => item.route == (mobileTab ?? currentRoute),
     );
-    final mobileItem = _mobileItems.firstWhereOrNull(
-      (item) => item.route == currentRoute,
-    );
-    final isMobileTab = mobileItem != null;
+    final selectedMobileIndex = selectedIndex >= 0
+        ? selectedIndex
+        : switch (currentRoute) {
+            AppRoutes.products ||
+            AppRoutes.productDetails ||
+            AppRoutes.productForm ||
+            AppRoutes.productSaved ||
+            AppRoutes.stockMovement => 1,
+            AppRoutes.sales ||
+            AppRoutes.basket ||
+            AppRoutes.payment ||
+            AppRoutes.creditClient ||
+            AppRoutes.creditSale ||
+            AppRoutes.saleConfirmation ||
+            AppRoutes.saleReceipt => 2,
+            AppRoutes.debts => 3,
+            AppRoutes.debtDetail ||
+            AppRoutes.repayment ||
+            AppRoutes.repaymentConfirmation => 3,
+            AppRoutes.home => 0,
+            _ => 4,
+          };
 
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
-        leading: isMobileTab
-            ? null
-            : IconButton(
-                tooltip: 'Retour',
-                onPressed: () {
-                  if (Get.key.currentState?.canPop() ?? false) {
-                    Get.back<void>();
-                  } else {
-                    Get.offAllNamed<void>(AppRoutes.menu);
-                  }
-                },
-                icon: const Icon(Icons.arrow_back),
-              ),
-        title: Text(isMobileTab ? mobileItem.label : title),
-        actions: [
-          const _SyncIndicator(compact: true),
-          const _NotificationBell(),
-          const Padding(
-            padding: EdgeInsets.only(right: 16),
-            child: _MerchantMenu(),
-          ),
-        ],
+        leading: IconButton(
+          tooltip: 'Retour',
+          onPressed: () {
+            if (Get.key.currentState?.canPop() ?? false) {
+              Get.back<void>();
+            } else if (currentRoute != AppRoutes.home) {
+              Get.offAllNamed<void>(AppRoutes.home);
+            } else {
+              Get.offAllNamed<void>(AppRoutes.menu);
+            }
+          },
+          icon: const Icon(Icons.arrow_back),
+        ),
+        title: Text(title),
+        actions: const [_NotificationBell(), SizedBox(width: 12)],
       ),
       body: child,
-      bottomNavigationBar: isMobileTab
-          ? NavigationBar(
-              selectedIndex: selectedIndex < 0 ? 0 : selectedIndex,
-              onDestinationSelected: (index) => _navigate(_mobileItems[index]),
-              destinations: [
-                for (final item in _mobileItems)
-                  NavigationDestination(
-                    icon: Icon(item.icon),
-                    selectedIcon: Icon(item.icon, color: AppColors.primary),
-                    label: item.label,
-                  ),
-              ],
-            )
-          : null,
+      bottomNavigationBar: _MobileNavigation(
+        items: _mobileItems,
+        selectedIndex: selectedMobileIndex,
+      ),
     );
   }
 }
 
-class _SyncIndicator extends StatelessWidget {
-  const _SyncIndicator({this.compact = false});
+class _MobileNavigation extends StatelessWidget {
+  const _MobileNavigation({required this.items, required this.selectedIndex});
 
-  final bool compact;
+  final List<NavigationItem> items;
+  final int selectedIndex;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: const BoxDecoration(
+      color: AppColors.surface,
+      border: Border(top: BorderSide(color: AppColors.border)),
+    ),
+    child: SafeArea(
+      top: false,
+      child: SizedBox(
+        height: 83,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Row(
+            children: [
+              for (final (index, item) in items.indexed)
+                Expanded(child: _tile(item, index == selectedIndex)),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _tile(NavigationItem item, bool selected) => Semantics(
+    button: true,
+    selected: selected,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 1.5),
+      child: Material(
+        color: selected ? AppColors.surfaceTint : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: () => _navigate(item),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(item.icon, color: AppColors.primary, size: 24),
+              const SizedBox(height: 4),
+              Text(
+                item.label,
+                maxLines: 1,
+                style: TextStyle(
+                  color: selected ? AppColors.primary : AppColors.muted,
+                  fontSize: 12,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _SyncIndicator extends StatelessWidget {
+  const _SyncIndicator();
 
   @override
   Widget build(BuildContext context) {
@@ -131,18 +209,21 @@ class _SyncIndicator extends StatelessWidget {
       final waiting = sync.pendingCount.value;
       final failed = sync.lastError.value.isNotEmpty;
       final blocked = sync.conflicts.value;
+      final localOnly = ApiClient.localOnlyMode;
       final label = blocked > 0
           ? '$blocked à résoudre'
+          : sync.offline.value && waiting > 0
+          ? 'Hors ligne · $waiting en attente'
+          : sync.offline.value
+          ? 'Hors ligne'
           : waiting > 0
           ? '$waiting en attente'
           : sync.syncing.value
           ? 'Synchronisation'
-          : 'Synchronisé';
-      final color = failed || blocked > 0
-          ? Theme.of(context).colorScheme.error
-          : waiting > 0 || sync.syncing.value
-          ? Theme.of(context).colorScheme.tertiary
-          : Theme.of(context).colorScheme.primary;
+          : localOnly
+          ? 'Mode local'
+          : 'En ligne · Synchronisé';
+      final color = failed || blocked > 0 ? AppColors.error : AppColors.primary;
       final tooltipMessage = sync.lastError.value.isNotEmpty
           ? sync.lastError.value
           : blocked > 0
@@ -150,37 +231,17 @@ class _SyncIndicator extends StatelessWidget {
           : 'Voir l’état de synchronisation.';
       void openSync() {
         if (Get.currentRoute == AppRoutes.sync) {
-          if (blocked > 0) {
-            sync.retryBlocked();
-          } else {
-            sync.syncNow();
-          }
+          sync.synchronize();
         } else {
           Get.toNamed<void>(AppRoutes.sync);
         }
       }
 
-      if (compact) {
-        return IconButton(
-          tooltip: tooltipMessage,
-          onPressed: openSync,
-          icon: Icon(
-            failed ? Icons.cloud_off : Icons.cloud_done_outlined,
-            color: color,
-            size: 20,
-          ),
-        );
-      }
       return Tooltip(
         message: tooltipMessage,
-        child: TextButton.icon(
+        child: TextButton(
           onPressed: openSync,
-          icon: Icon(
-            failed ? Icons.cloud_off : Icons.cloud_done_outlined,
-            color: color,
-            size: 18,
-          ),
-          label: Text(label, style: TextStyle(color: color, fontSize: 12)),
+          child: Text(label, style: TextStyle(color: color, fontSize: 12)),
         ),
       );
     });
@@ -207,11 +268,7 @@ class _NotificationBell extends StatelessWidget {
             Get.toNamed<void>(AppRoutes.notifications);
           }
         },
-        icon: Badge(
-          isLabelVisible: unread > 0,
-          label: Text(unread > 9 ? '9+' : '$unread'),
-          child: const Icon(Icons.notifications_none_rounded),
-        ),
+        icon: const Icon(Icons.notifications_none_outlined),
       );
     });
   }
@@ -225,22 +282,25 @@ class _DesktopNavigation extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: 246,
+    return Container(
+      color: AppColors.surface,
+      width: 240,
       child: ListView(
         padding: EdgeInsets.zero,
         children: [
           const Padding(
-            padding: EdgeInsets.fromLTRB(22, 22, 22, 28),
+            padding: EdgeInsets.fromLTRB(24, 28, 24, 24),
             child: _Brand(),
           ),
           for (final item in items)
             _NavigationTile(
               item: item,
-              selected: item.route == currentRoute,
+              selected:
+                  item.route == currentRoute ||
+                  currentRoute.startsWith('${item.route}/'),
               onTap: () => _navigate(item),
             ),
-          const Padding(padding: EdgeInsets.all(16), child: _StoreCard()),
+          const _StoreName(),
         ],
       ),
     );
@@ -248,30 +308,79 @@ class _DesktopNavigation extends StatelessWidget {
 }
 
 class _DesktopHeader extends StatelessWidget {
-  const _DesktopHeader({required this.title});
+  const _DesktopHeader();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 79,
+      color: AppColors.surface,
+      padding: const EdgeInsets.only(left: 18, right: 24),
+      child: const Row(
+        children: [
+          SizedBox(width: 290, child: _ShopSearch()),
+          _SyncIndicator(),
+          SizedBox(width: 10),
+          IconTheme(
+            data: IconThemeData(color: AppColors.primary, size: 24),
+            child: _NotificationBell(),
+          ),
+          SizedBox(width: 18),
+          Flexible(child: _MerchantMenu()),
+        ],
+      ),
+    );
+  }
+}
+
+/// Recherche de l’en-tête : ouvre le catalogue filtré sur la saisie.
+class _ShopSearch extends StatelessWidget {
+  const _ShopSearch();
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    textInputAction: TextInputAction.search,
+    decoration: const InputDecoration(
+      hintText: 'Rechercher dans votre boutique',
+      prefixIcon: Icon(Icons.search),
+      prefixIconConstraints: BoxConstraints(minWidth: 54),
+      filled: false,
+      border: InputBorder.none,
+      enabledBorder: InputBorder.none,
+      focusedBorder: InputBorder.none,
+    ),
+    onSubmitted: (value) {
+      if (!Get.isRegistered<ProductsController>()) return;
+      Get.find<ProductsController>().searchQuery.value = value.trim();
+      if (Get.currentRoute != AppRoutes.products) {
+        Get.offAllNamed<void>(AppRoutes.products);
+      }
+    },
+  );
+}
+
+/// Titre et retour des pages secondaires, absentes de la barre latérale.
+class _DesktopSubpageTitle extends StatelessWidget {
+  const _DesktopSubpageTitle({required this.title});
 
   final String title;
 
   @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 76,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 30),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(title, style: Theme.of(context).textTheme.titleLarge),
-            ),
-            const _SyncIndicator(),
-            const _NotificationBell(),
-            const SizedBox(width: 12),
-            const _MerchantMenu(),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 20, 32, 0),
+    child: Row(
+      children: [
+        if (Get.key.currentState?.canPop() ?? false)
+          IconButton(
+            tooltip: 'Retour',
+            onPressed: Get.back<void>,
+            icon: const Icon(Icons.arrow_back, color: AppColors.primary),
+          ),
+        const SizedBox(width: 8),
+        Text(title, style: Theme.of(context).textTheme.titleLarge),
+      ],
+    ),
+  );
 }
 
 class _NavigationTile extends StatelessWidget {
@@ -286,53 +395,63 @@ class _NavigationTile extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-      child: ListTile(
-        leading: Icon(item.icon, size: 21),
-        title: Text(item.label),
-        selected: selected,
-        selectedColor: AppColors.primary,
-        selectedTileColor: AppColors.surfaceTint,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        dense: true,
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
+    child: Material(
+      color: selected ? AppColors.surfaceTint : Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
         onTap: onTap,
+        child: SizedBox(
+          height: 48,
+          child: Row(
+            children: [
+              const SizedBox(width: 14),
+              Icon(item.icon, size: 24, color: AppColors.primary),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  item.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: selected ? AppColors.primary : AppColors.muted,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
-    );
-  }
+    ),
+  );
 }
 
 class _Brand extends StatelessWidget {
   const _Brand();
 
   @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: AppColors.primary,
-            borderRadius: BorderRadius.circular(11),
-          ),
-          child: const Icon(
-            Icons.storefront_rounded,
-            color: Colors.white,
-            size: 21,
+  Widget build(BuildContext context) => const Row(
+    children: [
+      Icon(Icons.storefront_outlined, color: AppColors.primary, size: 24),
+      SizedBox(width: 12),
+      Flexible(
+        child: Text(
+          'BoutikFaso',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: AppColors.primaryDark,
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
           ),
         ),
-        const SizedBox(width: 10),
-        Text(
-          'Boutik Faso',
-          style: Theme.of(context).textTheme.titleMedium
-              ?.copyWith(fontWeight: FontWeight.w800),
-        ),
-      ],
-    );
-  }
+      ),
+    ],
+  );
 }
 
 class _MerchantMenu extends StatelessWidget {
@@ -390,22 +509,15 @@ class _MerchantMenu extends StatelessWidget {
         ),
       ],
       child: Obx(() {
-        final name = controller.activeMerchantName.value;
-        final initials = name
-            .split(RegExp(r'\s+'))
-            .where((part) => part.isNotEmpty)
-            .take(2)
-            .map((part) => part[0].toUpperCase())
-            .join();
-        return CircleAvatar(
-          radius: 17,
-          backgroundColor: AppColors.surfaceTint,
-          foregroundColor: AppColors.primary,
-          child: Text(
-            initials.isEmpty ? 'BF' : initials,
-            style: Theme.of(context).textTheme.labelMedium
-                ?.copyWith(fontWeight: FontWeight.w700),
-          ),
+        final user = controller.activeUserName.value;
+        final name = user.isNotEmpty
+            ? user
+            : controller.activeMerchantName.value;
+        return Text(
+          name.isEmpty ? 'Ma boutique' : name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.titleSmall,
         );
       }),
     );
@@ -451,25 +563,19 @@ class _AddWorkspaceDialogState extends State<_AddWorkspaceDialog> {
   );
 }
 
-class _StoreCard extends StatelessWidget {
-  const _StoreCard();
+class _StoreName extends StatelessWidget {
+  const _StoreName();
 
   @override
-  Widget build(BuildContext context) {
-    return Obx(
-      () => SectionCard(
-        title: 'Boutique connectée',
-        subtitle: Get.find<RemoteDataController>().activeMerchantName.value,
-        child: const Row(
-          children: [
-            Icon(Icons.cloud_done_outlined, size: 17, color: AppColors.primary),
-            SizedBox(width: 8),
-            Text('Données sur le serveur'),
-          ],
-        ),
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+    child: Obx(
+      () => Text(
+        Get.find<RemoteDataController>().activeMerchantName.value,
+        style: Theme.of(context).textTheme.bodySmall,
       ),
-    );
-  }
+    ),
+  );
 }
 
 void _navigate(NavigationItem item) {

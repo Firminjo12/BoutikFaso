@@ -1,422 +1,334 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
 import '../../../core/navigation/app_navigation.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/mockup_widgets.dart';
+import '../../../core/widgets/paged_table.dart';
 import '../controllers/expenses_controller.dart';
 import '../models/expense.dart';
+import 'expense_form_view.dart';
 
 class ExpensesView extends GetView<ExpensesController> {
   const ExpensesView({super.key});
+
+  static const _allCategories = 'Toutes';
 
   @override
   Widget build(BuildContext context) => AppShell(
     title: 'Dépenses',
     child: LayoutBuilder(
-      builder: (context, constraints) => Obx(() {
-        final compact = constraints.maxWidth < 680;
-        return ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              runSpacing: 10,
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Suivi des dépenses',
-                      style: Theme.of(context).textTheme.headlineSmall,
-                    ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      'Enregistrez les sorties d’argent de la boutique.',
-                    ),
-                  ],
-                ),
-                FilledButton.icon(
-                  onPressed: () => _addExpense(context),
-                  icon: const Icon(Icons.add),
-                  label: const Text('Ajouter une dépense'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                _MetricCard(
-                  width: compact ? constraints.maxWidth - 40 : 210,
-                  label: 'Dépenses du jour',
-                  value: _money(controller.todayTotal),
-                  icon: Icons.today_outlined,
-                  color: AppColors.error,
-                ),
-                _MetricCard(
-                  width: compact ? constraints.maxWidth - 40 : 210,
-                  label: 'Ce mois-ci',
-                  value: _money(controller.monthTotal),
-                  icon: Icons.calendar_month_outlined,
-                ),
-                _MetricCard(
-                  width: compact ? constraints.maxWidth - 40 : 210,
-                  label: 'Nombre de dépenses',
-                  value: '${controller.expenses.length}',
-                  icon: Icons.receipt_long_outlined,
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final category in [
-                  'Toutes',
-                  ...ExpensesController.categories,
-                ])
-                  ChoiceChip(
-                    label: Text(category),
-                    selected: controller.selectedFilter.value == category,
-                    onSelected: (_) =>
-                        controller.selectedFilter.value = category,
-                  ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            controller.filteredExpenses.isEmpty
-                ? Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        children: [
-                          const Icon(
-                            Icons.receipt_long_outlined,
-                            size: 36,
-                            color: AppColors.muted,
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            controller.expenses.isEmpty
-                                ? 'Aucune dépense enregistrée'
-                                : 'Aucune dépense dans cette catégorie',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          const SizedBox(height: 4),
-                          const Text(
-                            'Ajoutez une dépense pour suivre les sorties et estimer le bénéfice.',
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                : Card(
-                    child: Column(
-                      children: [
-                        if (!compact)
-                          const Padding(
-                            padding: EdgeInsets.fromLTRB(16, 14, 16, 10),
-                            child: Row(
-                              children: [
-                                Expanded(flex: 4, child: Text('Description')),
-                                Expanded(flex: 2, child: Text('Catégorie')),
-                                Expanded(flex: 2, child: Text('Date')),
-                                Expanded(
-                                  flex: 2,
-                                  child: Text(
-                                    'Montant',
-                                    textAlign: TextAlign.right,
-                                  ),
-                                ),
-                                SizedBox(width: 48),
-                              ],
-                            ),
-                          ),
-                        for (
-                          var i = 0;
-                          i < controller.filteredExpenses.length;
-                          i++
-                        ) ...[
-                          if (i > 0) const Divider(height: 1),
-                          _ExpenseRow(
-                            expense: controller.filteredExpenses[i],
-                            compact: compact,
-                          ),
-                        ],
-                        const Divider(height: 1),
-                        Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Row(
-                            children: [
-                              const Expanded(
-                                child: Text(
-                                  'Total affiché',
-                                  style: TextStyle(fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                              Text(
-                                _money(
-                                  controller.filteredExpenses.fold(
-                                    0,
-                                    (sum, item) => sum + item.amount,
-                                  ),
-                                ),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.error,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-          ],
-        );
-      }),
+      builder: (context, constraints) => Obx(
+        () =>
+            constraints.maxWidth >= 820 ? _desktop(context) : _mobile(context),
+      ),
     ),
   );
 
-  Future<void> _addExpense(BuildContext context) async {
-    final description = TextEditingController();
-    final amount = TextEditingController();
-    final note = TextEditingController();
-    var category = ExpensesController.categories.first;
-    var date = DateTime.now();
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          title: const Text('Ajouter une dépense'),
-          content: SizedBox(
-            width: 440,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: description,
-                    autofocus: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Description',
-                      hintText: 'Ex. transport livraison',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: amount,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    decoration: const InputDecoration(
-                      labelText: 'Montant (F CFA)',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    initialValue: category,
-                    decoration: const InputDecoration(labelText: 'Catégorie'),
-                    items: [
-                      for (final item in ExpensesController.categories)
-                        DropdownMenuItem(value: item, child: Text(item)),
+  Widget _mobile(BuildContext context) {
+    const gap = SizedBox(height: 16);
+    final text = Theme.of(context).textTheme;
+    final now = DateTime.now();
+    final expenses = controller.expenses.toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
+    final today = [
+      for (final item in expenses)
+        if (DateUtils.isSameDay(item.date, now)) item,
+    ];
+    final earlier = [
+      for (final item in expenses)
+        if (!DateUtils.isSameDay(item.date, now)) item,
+    ];
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 0),
+          sliver: SliverList.list(
+            children: [
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const OverlineLabel('DÉPENSES DU JOUR'),
+                      const SizedBox(height: 12),
+                      BigAmount(controller.todayTotal),
+                      const SizedBox(height: 12),
+                      Text(
+                        '${formatCount(today.length, 'dépense')} · ${formatWeekdayDate(now)}',
+                        style: text.bodyMedium,
+                      ),
                     ],
-                    onChanged: (value) {
-                      if (value != null) setState(() => category = value);
-                    },
                   ),
-                  const SizedBox(height: 10),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.calendar_today_outlined),
-                    title: const Text('Date'),
-                    subtitle: Text(_date(date)),
-                    onTap: () async {
-                      final picked = await showDatePicker(
-                        context: context,
-                        initialDate: date,
-                        firstDate: DateTime(2020),
-                        lastDate: DateTime.now(),
-                      );
-                      if (picked != null) setState(() => date = picked);
-                    },
-                  ),
-                  TextField(
-                    controller: note,
-                    decoration: const InputDecoration(
-                      labelText: 'Note (facultatif)',
-                    ),
-                  ),
+                ),
+              ),
+              gap,
+              Row(
+                children: [
+                  Expanded(child: _weekCard()),
+                  const SizedBox(width: 12),
+                  Expanded(child: _monthCard()),
                 ],
               ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Annuler'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final value = int.tryParse(
-                  amount.text.replaceAll(RegExp(r'\s'), ''),
-                );
-                if (description.text.trim().isEmpty ||
-                    value == null ||
-                    value <= 0) {
-                  Get.snackbar(
-                    'Informations incomplètes',
-                    'Saisissez une description et un montant supérieur à zéro.',
-                  );
-                  return;
-                }
-                controller.addExpense(
-                  description: description.text,
-                  category: category,
-                  amount: value,
-                  date: date,
-                  note: note.text,
-                );
-                Navigator.pop(context, true);
-              },
-              child: const Text('Enregistrer'),
-            ),
-          ],
-        ),
-      ),
-    );
-    description.dispose();
-    amount.dispose();
-    note.dispose();
-    if (saved == true) {
-      Get.snackbar(
-        'Dépense enregistrée',
-        'Elle est prise en compte dans l’estimation du bénéfice.',
-      );
-    }
-  }
-}
-
-class _ExpenseRow extends GetView<ExpensesController> {
-  const _ExpenseRow({required this.expense, required this.compact});
-  final Expense expense;
-  final bool compact;
-  @override
-  Widget build(BuildContext context) => compact
-      ? ListTile(
-          leading: const Icon(Icons.receipt_outlined, color: AppColors.muted),
-          title: Text(expense.description),
-          subtitle: Text('${expense.category} · ${_date(expense.date)}'),
-          trailing: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
+              gap,
+              const FilledButton(
+                onPressed: addExpense,
+                child: Text('Ajouter une dépense'),
+              ),
+              gap,
+              Text('Catégories', style: text.titleLarge),
+              gap,
               Text(
-                _money(expense.amount),
-                style: const TextStyle(
-                  color: AppColors.error,
-                  fontWeight: FontWeight.w700,
-                ),
+                '${ExpensesController.categories.take(3).join(' · ')}\n'
+                '${ExpensesController.categories.skip(3).join(' · ')}',
+                style: text.bodyMedium,
               ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                onPressed: () => controller.deleteExpense(expense.id),
-                icon: const Icon(Icons.delete_outline, size: 18),
-              ),
-            ],
-          ),
-        )
-      : Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-          child: Row(
-            children: [
-              Expanded(
-                flex: 4,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(expense.description),
-                    if (expense.note.isNotEmpty)
-                      Text(
-                        expense.note,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                  ],
-                ),
-              ),
-              Expanded(flex: 2, child: Text(expense.category)),
-              Expanded(flex: 2, child: Text(_date(expense.date))),
-              Expanded(
-                flex: 2,
-                child: Text(
-                  _money(expense.amount),
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    color: AppColors.error,
-                    fontWeight: FontWeight.w700,
+              gap,
+              Text('Aujourd’hui', style: text.titleLarge),
+              gap,
+              if (today.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: Text(
+                    'Aucune dépense enregistrée aujourd’hui.',
+                    style: text.bodyMedium,
                   ),
                 ),
-              ),
-              SizedBox(
-                width: 48,
-                child: IconButton(
-                  tooltip: 'Supprimer',
-                  onPressed: () => controller.deleteExpense(expense.id),
-                  icon: const Icon(Icons.delete_outline),
-                ),
-              ),
+              for (final item in today) _tile(item, formatTime(item.date)),
+              if (earlier.isNotEmpty) ...[
+                Text('Historique', style: text.titleLarge),
+                gap,
+              ],
             ],
           ),
-        );
-}
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+          sliver: SliverList.builder(
+            itemCount: earlier.length,
+            itemBuilder: (context, index) =>
+                _tile(earlier[index], formatDate(earlier[index].date)),
+          ),
+        ),
+      ],
+    );
+  }
 
-class _MetricCard extends StatelessWidget {
-  const _MetricCard({
-    required this.width,
-    required this.label,
-    required this.value,
-    required this.icon,
-    this.color = AppColors.primary,
-  });
-  final double width;
-  final String label;
-  final String value;
-  final IconData icon;
-  final Color color;
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: width,
-    child: Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(
+  Widget _tile(Expense item, String when) => InfoTile(
+    icon: Icons.receipt_long_outlined,
+    title: item.category,
+    subtitle: '${item.description} · $when',
+    trailing: formatFcfa(item.amount),
+    onTap: () => _showDetail(item),
+  );
+
+  /// Aucune maquette ordinateur n’existe pour les dépenses : mêmes indicateurs
+  /// que sur mobile, dans la mise en page de la maquette « Dettes ».
+  Widget _desktop(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final now = DateTime.now();
+    final today = controller.expenses
+        .where((item) => DateUtils.isSameDay(item.date, now))
+        .length;
+    final filtered = controller.filteredExpenses;
+    final category = controller.selectedFilter.value;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(32, 28, 32, 32),
+      children: [
+        Row(
           children: [
-            Icon(icon, color: color),
-            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(label, style: Theme.of(context).textTheme.bodySmall),
-                  const SizedBox(height: 3),
                   Text(
-                    value,
-                    style: Theme.of(context).textTheme.titleMedium
-                        ?.copyWith(color: color),
+                    'Une dépense bien suivie, une caisse plus claire.',
+                    style: text.headlineSmall,
                   ),
+                  const SizedBox(height: 4),
+                  Text('Suivez les sorties de caisse.', style: text.bodyMedium),
                 ],
+              ),
+            ),
+            const SizedBox(width: 24),
+            const SizedBox(
+              width: 230,
+              child: FilledButton(
+                onPressed: addExpense,
+                child: Text('Ajouter une dépense'),
               ),
             ),
           ],
         ),
-      ),
-    ),
-  );
-}
+        const SizedBox(height: 24),
+        Row(
+          children: [
+            Expanded(
+              child: _card(
+                'Dépenses du jour',
+                controller.todayTotal,
+                '${formatCount(today, 'dépense')} · ${formatWeekdayDate(now)}',
+                desktop: true,
+              ),
+            ),
+            const SizedBox(width: 24),
+            Expanded(child: _weekCard(desktop: true)),
+            const SizedBox(width: 24),
+            Expanded(child: _monthCard(desktop: true)),
+          ],
+        ),
+        const SizedBox(height: 24),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: SizedBox(
+                    width: 210,
+                    child: FilterMenuButton<String>(
+                      label: category == _allCategories
+                          ? 'Toutes catégories'
+                          : category,
+                      items: {
+                        _allCategories: 'Toutes catégories',
+                        for (final item in ExpensesController.categories)
+                          item: item,
+                      },
+                      onSelected: (value) =>
+                          controller.selectedFilter.value = value,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                if (filtered.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 24),
+                    child: Text(
+                      'Aucune dépense à afficher.',
+                      textAlign: TextAlign.center,
+                      style: text.bodyMedium,
+                    ),
+                  )
+                else
+                  _table(filtered),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 
-String _money(int value) => formatFcfa(value);
-String _date(DateTime value) => formatDate(value);
+  Widget _table(List<Expense> expenses) => PagedTable<Expense>(
+    items: expenses,
+    noun: 'dépense',
+    columns: const [
+      ('Libellé', 260),
+      ('Catégorie', 170),
+      ('Montant', 140),
+      ('Date', 190),
+      ('Note', 220),
+      ('Actions', 110),
+    ],
+    cells: (item) => [
+      TableText(item.description, weight: FontWeight.w600),
+      TableText(item.category),
+      TableText(formatFcfa(item.amount)),
+      TableText(formatDateTime(item.date)),
+      TableText(item.note.isEmpty ? '—' : item.note),
+      InkWell(
+        onTap: () => _delete(item),
+        child: const TableText(
+          'Supprimer',
+          color: AppColors.primary,
+          weight: FontWeight.w600,
+        ),
+      ),
+    ],
+  );
+
+  Widget _card(
+    String label,
+    int amount,
+    String note, {
+    required bool desktop,
+  }) => StatCard(
+    label: label,
+    value: formatFcfa(amount),
+    note: note,
+    height: desktop ? 113 : 132,
+    padding: desktop ? 16 : 12,
+    labelSize: desktop ? 14 : 12,
+  );
+
+  Widget _weekCard({bool desktop = false}) => _card(
+    'Cette semaine',
+    controller.weekTotal,
+    formatDateRange(ExpensesController.weekStart, DateTime.now()),
+    desktop: desktop,
+  );
+
+  Widget _monthCard({bool desktop = false}) {
+    final now = DateTime.now();
+    return _card(
+      'Ce mois-ci',
+      controller.monthTotal,
+      formatDateRange(DateTime(now.year, now.month), now),
+      desktop: desktop,
+    );
+  }
+
+  Future<void> _showDetail(Expense item) async {
+    final delete = await Get.dialog<bool>(
+      AlertDialog(
+        title: Text(item.description),
+        content: Text(
+          [
+            '${item.category} · ${formatFcfa(item.amount)}',
+            formatDateTime(item.date),
+            if (item.note.isNotEmpty) item.note,
+          ].join('\n'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Get.back<bool>(result: true),
+            child: const Text('Supprimer'),
+          ),
+          TextButton(
+            onPressed: () => Get.back<bool>(result: false),
+            child: const Text('Fermer'),
+          ),
+        ],
+      ),
+    );
+    if (delete == true) await _delete(item);
+  }
+
+  Future<void> _delete(Expense expense) async {
+    final confirmed = await Get.dialog<bool>(
+      AlertDialog(
+        title: const Text('Supprimer cette dépense ?'),
+        content: Text(
+          '« ${expense.description} » (${formatFcfa(expense.amount)}) sera '
+          'retirée des totaux.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Get.back<bool>(result: false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton.tonal(
+            onPressed: () => Get.back<bool>(result: true),
+            child: const Text('Supprimer'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) controller.deleteExpense(expense.id);
+  }
+}

@@ -69,8 +69,8 @@ class NotificationsView extends GetView<NotificationsController> {
 
   void _open(NotificationKind kind) {
     final route = switch (kind) {
-      NotificationKind.lowStock || NotificationKind.outOfStock =>
-        AppRoutes.stock,
+      NotificationKind.lowStock ||
+      NotificationKind.outOfStock => AppRoutes.stock,
       NotificationKind.debt => AppRoutes.debts,
       NotificationKind.sync || NotificationKind.backup => AppRoutes.sync,
     };
@@ -178,11 +178,7 @@ class _NotificationCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
-              const Icon(
-                Icons.chevron_right,
-                size: 20,
-                color: AppColors.muted,
-              ),
+              const Icon(Icons.chevron_right, size: 20, color: AppColors.muted),
             ],
           ),
         ),

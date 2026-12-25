@@ -16,6 +16,16 @@ class MerchantWorkspace {
   const MerchantWorkspace({
     required this.id,
     required this.name,
+    this.phone = '',
+    this.location = '',
+    this.currencyCode = 'XOF',
+    this.lowStockThreshold = 5,
+    this.acceptedPaymentMethods = const [
+      'Espèces',
+      'Orange Money',
+      'Moov Money',
+    ],
+    this.creditSalesEnabled = true,
     required this.categories,
     required this.products,
     required this.clients,
@@ -27,6 +37,12 @@ class MerchantWorkspace {
 
   final String id;
   final String name;
+  final String phone;
+  final String location;
+  final String currencyCode;
+  final int lowStockThreshold;
+  final List<String> acceptedPaymentMethods;
+  final bool creditSalesEnabled;
   final List<String> categories;
   final List<Product> products;
   final List<Client> clients;
@@ -37,6 +53,12 @@ class MerchantWorkspace {
 
   MerchantWorkspace copyWith({
     String? name,
+    String? phone,
+    String? location,
+    String? currencyCode,
+    int? lowStockThreshold,
+    List<String>? acceptedPaymentMethods,
+    bool? creditSalesEnabled,
     List<String>? categories,
     List<Product>? products,
     List<Client>? clients,
@@ -47,6 +69,13 @@ class MerchantWorkspace {
   }) => MerchantWorkspace(
     id: id,
     name: name ?? this.name,
+    phone: phone ?? this.phone,
+    location: location ?? this.location,
+    currencyCode: currencyCode ?? this.currencyCode,
+    lowStockThreshold: lowStockThreshold ?? this.lowStockThreshold,
+    acceptedPaymentMethods:
+        acceptedPaymentMethods ?? this.acceptedPaymentMethods,
+    creditSalesEnabled: creditSalesEnabled ?? this.creditSalesEnabled,
     categories: categories ?? this.categories,
     products: products ?? this.products,
     clients: clients ?? this.clients,
@@ -130,17 +159,82 @@ class MerchantWorkspaceController extends GetxController {
     return true;
   }
 
+  bool updateWorkspaceSettings({
+    String? name,
+    String? phone,
+    String? location,
+    String? currencyCode,
+    int? lowStockThreshold,
+    List<String>? acceptedPaymentMethods,
+    bool? creditSalesEnabled,
+  }) {
+    final index = workspaces.indexWhere(
+      (item) => item.id == activeWorkspaceId.value,
+    );
+    if (index == -1) return false;
+    final cleanName = name?.trim();
+    if (cleanName != null &&
+        (cleanName.isEmpty ||
+            workspaces.any(
+              (workspace) =>
+                  workspace.id != activeWorkspaceId.value &&
+                  workspace.name.toLowerCase() == cleanName.toLowerCase(),
+            )) &&
+        name != null) {
+      return false;
+    }
+    workspaces[index] = workspaces[index].copyWith(
+      name: cleanName,
+      phone: phone,
+      location: location,
+      currencyCode: currencyCode,
+      lowStockThreshold: lowStockThreshold,
+      acceptedPaymentMethods: acceptedPaymentMethods,
+      creditSalesEnabled: creditSalesEnabled,
+    );
+    return true;
+  }
+
   void _saveCurrent() {
     final index = workspaces.indexWhere(
       (item) => item.id == activeWorkspaceId.value,
     );
     if (index == -1) return;
-    workspaces[index] = _capture(activeWorkspaceId.value, activeWorkspace.name);
+    final current = activeWorkspace;
+    workspaces[index] = _capture(
+      activeWorkspaceId.value,
+      current.name,
+      phone: current.phone,
+      location: current.location,
+      currencyCode: current.currencyCode,
+      lowStockThreshold: current.lowStockThreshold,
+      acceptedPaymentMethods: current.acceptedPaymentMethods,
+      creditSalesEnabled: current.creditSalesEnabled,
+    );
   }
 
-  MerchantWorkspace _capture(String id, String name) => MerchantWorkspace(
+  MerchantWorkspace _capture(
+    String id,
+    String name, {
+    String phone = '',
+    String location = '',
+    String currencyCode = 'XOF',
+    int lowStockThreshold = 5,
+    List<String> acceptedPaymentMethods = const [
+      'Espèces',
+      'Orange Money',
+      'Moov Money',
+    ],
+    bool creditSalesEnabled = true,
+  }) => MerchantWorkspace(
     id: id,
     name: name,
+    phone: phone,
+    location: location,
+    currencyCode: currencyCode,
+    lowStockThreshold: lowStockThreshold,
+    acceptedPaymentMethods: acceptedPaymentMethods,
+    creditSalesEnabled: creditSalesEnabled,
     categories: Get.find<ProductsController>().categories.toList(),
     products: Get.find<ProductsController>().products.toList(),
     clients: Get.find<ClientsController>().clients.toList(),

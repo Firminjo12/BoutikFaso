@@ -28,6 +28,7 @@ class ProductsController extends GetxController {
       final matchesQuery =
           query.isEmpty ||
           product.name.toLowerCase().contains(query) ||
+          product.category.toLowerCase().contains(query) ||
           product.sku.toLowerCase().contains(query);
       final matchesCategory =
           selectedCategory.value == 'Toutes les catégories' ||
@@ -58,6 +59,12 @@ class ProductsController extends GetxController {
     } else {
       unawaited(_persistProduct(product, previous));
     }
+  }
+
+  /// Retrouve un produit même si son identifiant local a été remplacé.
+  Product? productById(String id) {
+    final currentId = _serverProductIds[id] ?? id;
+    return products.firstWhereOrNull((item) => item.id == currentId);
   }
 
   Future<String?> ensureRemoteProduct(String id) async {
@@ -168,7 +175,9 @@ class ProductsController extends GetxController {
         if (categoryId == null &&
             product.category.isNotEmpty &&
             product.category != 'Sans catégorie') {
-          categoryId = await queue.enqueue('category.create', {'name': product.category});
+          categoryId = await queue.enqueue('category.create', {
+            'name': product.category,
+          });
           remote.categoryIds[product.category] = categoryId;
           if (!categories.contains(product.category)) {
             categories.add(product.category);
@@ -272,13 +281,22 @@ class ProductsController extends GetxController {
     return true;
   }
 
-  Future<void> _archiveProduct(String id) async {
+  Future<void> _archiveProduct(String localId) async {
+    // La création peut être encore en cours : attendre l’identifiant définitif.
+    final id = await ensureRemoteProduct(localId);
+    if (id == null) return;
     try {
       await ApiClient.instance.dio.delete<void>(
         '${ApiClient.instance.merchantPath}/products/$id',
       );
       await Get.find<RemoteDataController>().loadFromServer();
     } on DioException catch (e) {
+      if (e.response == null) {
+        await Get.find<OfflineSyncService>().enqueue('product.delete', {
+          'product_id': id,
+        });
+        return;
+      }
       Get.snackbar('Produit non supprimé', _detail(e));
       await Get.find<RemoteDataController>().loadFromServer();
     }
@@ -318,7 +336,8 @@ class ProductsController extends GetxController {
     } on DioException catch (e) {
       if (e.response == null) {
         final id = await Get.find<OfflineSyncService>().enqueue(
-          'category.create', {'name': name},
+          'category.create',
+          {'name': name},
         );
         Get.find<RemoteDataController>().categoryIds[name] = id;
         return;
@@ -389,6 +408,16 @@ class ProductsController extends GetxController {
   Future<void> _deleteRemoteCategory(String name) async {
     final remote = Get.find<RemoteDataController>();
     final id = remote.categoryIds[name];
+    Future<void> enqueueDelete() async {
+      remote.categoryIds.remove(name);
+      await Get.find<OfflineSyncService>().enqueue('category.delete', {
+        'category_id': id,
+        'name': name,
+      });
+    }
+
+    // Les catégories par défaut n’ont pas d’identifiant en mode local.
+    if (id == null && ApiClient.localOnlyMode) return enqueueDelete();
     try {
       if (id == null) throw StateError('Catégorie introuvable sur le serveur.');
       await ApiClient.instance.dio.delete<void>(
@@ -396,6 +425,7 @@ class ProductsController extends GetxController {
       );
       remote.categoryIds.remove(name);
     } on DioException catch (e) {
+      if (e.response == null) return enqueueDelete();
       Get.snackbar('Catégorie non supprimée', _detail(e));
       await remote.loadFromServer();
     } catch (e) {

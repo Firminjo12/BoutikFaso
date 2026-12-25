@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/material.dart' show DateUtils;
 import 'package:get/get.dart';
 
 import '../../../core/api/api_client.dart';
@@ -15,6 +17,8 @@ class ClientsController extends GetxController {
   final searchQuery = ''.obs;
   final debtSearchQuery = ''.obs;
   final selectedClientId = ''.obs;
+  final debtStatusFilter = Rxn<DebtStatus>();
+  final debtsDueThisMonth = false.obs;
   final Map<String, Future<String?>> _pendingClientCreates = {};
   final Map<String, String> _serverClientIds = {};
 
@@ -24,34 +28,53 @@ class ClientsController extends GetxController {
   int get clientsWithDebt =>
       clients.where((client) => client.outstandingBalance > 0).length;
 
-  int get totalRepaid => transactions
-      .where(
-        (transaction) => transaction.type == ClientTransactionType.repayment,
-      )
-      .fold(0, (total, transaction) => total + transaction.amount);
+  Debt debtOf(Client client) => Debt.fromLedger(
+    client,
+    transactions.where((item) => item.clientId == client.id),
+  );
 
-  List<Client> get filteredDebtors {
-    final query = debtSearchQuery.value.trim().toLowerCase();
-    return clients.where((client) {
-        if (client.outstandingBalance <= 0) return false;
-        return query.isEmpty ||
-            client.name.toLowerCase().contains(query) ||
-            client.phone.toLowerCase().contains(query);
-      }).toList()
-      ..sort((a, b) => b.outstandingBalance.compareTo(a.outstandingBalance));
+  /// Dettes en cours, de la plus ancienne échéance à la plus lointaine.
+  List<Debt> get openDebts {
+    final ledgers = <String, List<ClientTransaction>>{};
+    for (final item in transactions) {
+      ledgers.putIfAbsent(item.clientId, () => []).add(item);
+    }
+    final far = DateTime(9999);
+    return [
+      for (final client in clients)
+        if (client.outstandingBalance > 0)
+          Debt.fromLedger(client, ledgers[client.id] ?? const []),
+    ]..sort((a, b) {
+      final byDate = (a.dueDate ?? far).compareTo(b.dueDate ?? far);
+      return byDate != 0 ? byDate : b.balance.compareTo(a.balance);
+    });
   }
 
-  int get repaymentsToday {
+  /// Applique la recherche et les filtres du carnet de dettes.
+  List<Debt> filterDebts(List<Debt> debts) {
+    final query = debtSearchQuery.value.trim().toLowerCase();
+    final status = debtStatusFilter.value;
+    final thisMonth = debtsDueThisMonth.value;
+    return debts.where((debt) {
+      final dueDate = debt.dueDate;
+      return (debt.client.name.toLowerCase().contains(query) ||
+              debt.client.phone.toLowerCase().contains(query)) &&
+          (status == null || debt.status == status) &&
+          (!thisMonth || (dueDate != null && _isThisMonth(dueDate)));
+    }).toList();
+  }
+
+  List<ClientTransaction> get repaymentsThisMonth => transactions
+      .where(
+        (item) =>
+            item.type == ClientTransactionType.repayment &&
+            _isThisMonth(item.date),
+      )
+      .toList();
+
+  static bool _isThisMonth(DateTime date) {
     final now = DateTime.now();
-    return transactions
-        .where(
-          (transaction) =>
-              transaction.type == ClientTransactionType.repayment &&
-              transaction.date.year == now.year &&
-              transaction.date.month == now.month &&
-              transaction.date.day == now.day,
-        )
-        .fold(0, (total, transaction) => total + transaction.amount);
+    return date.year == now.year && date.month == now.month;
   }
 
   List<Client> get filteredClients {
@@ -74,15 +97,42 @@ class ClientsController extends GetxController {
           .toList()
         ..sort((a, b) => b.date.compareTo(a.date));
 
+  /// Compare les numéros sans espaces ni indicatif +226.
+  bool phoneInUse(String phone, {String? exceptId}) {
+    String normalize(String value) {
+      final digits = value.replaceAll(RegExp(r'\D'), '');
+      return digits.length == 11 && digits.startsWith('226')
+          ? digits.substring(3)
+          : digits;
+    }
+
+    final wanted = normalize(phone);
+    return clients.any(
+      (client) => client.id != exceptId && normalize(client.phone) == wanted,
+    );
+  }
+
+  /// Dernier achat payé ou à crédit d’un client, ou de toute la boutique.
+  ClientTransaction? lastPurchase([String? clientId]) {
+    ClientTransaction? last;
+    for (final item in transactions) {
+      if (item.type == ClientTransactionType.repayment) continue;
+      if (clientId != null && item.clientId != clientId) continue;
+      if (last == null || item.date.isAfter(last.date)) last = item;
+    }
+    return last;
+  }
+
   bool addClient({
     required String name,
     required String phone,
     String address = '',
+    String notes = '',
   }) {
     final cleanName = name.trim();
     final cleanPhone = phone.trim();
     if (cleanName.isEmpty || cleanPhone.isEmpty) return false;
-    if (clients.any((client) => client.phone == cleanPhone)) return false;
+    if (phoneInUse(cleanPhone)) return false;
     final id = DateTime.now().microsecondsSinceEpoch.toString();
     clients.insert(
       0,
@@ -91,6 +141,7 @@ class ClientsController extends GetxController {
         name: cleanName,
         phone: cleanPhone,
         address: address.trim(),
+        notes: notes.trim(),
         totalPurchases: 0,
         outstandingBalance: 0,
       ),
@@ -101,6 +152,7 @@ class ClientsController extends GetxController {
       cleanName,
       cleanPhone,
       address.trim(),
+      notes.trim(),
     );
     return true;
   }
@@ -116,24 +168,20 @@ class ClientsController extends GetxController {
     required String name,
     required String phone,
     required String address,
+    required String notes,
   }) {
     final index = clients.indexWhere((client) => client.id == id);
     if (index == -1 || name.trim().isEmpty || phone.trim().isEmpty) {
       return false;
     }
-    if (clients.any(
-      (client) => client.id != id && client.phone == phone.trim(),
-    )) {
-      return false;
-    }
+    if (phoneInUse(phone, exceptId: id)) return false;
     clients[index] = clients[index].copyWith(
       name: name.trim(),
       phone: phone.trim(),
       address: address.trim(),
+      notes: notes.trim(),
     );
-    unawaited(
-      _updateRemoteClient(id, name.trim(), phone.trim(), address.trim()),
-    );
+    unawaited(_updateRemoteClient(clients[index]));
     return true;
   }
 
@@ -171,6 +219,8 @@ class ClientsController extends GetxController {
         date: sale.date,
         description: 'Vente à crédit · ${sale.itemCount} article(s)',
         saleReference: sale.receiptNumber,
+        dueDate: sale.dueDate,
+        note: sale.note,
       ),
     );
     return true;
@@ -199,37 +249,66 @@ class ClientsController extends GetxController {
     return true;
   }
 
-  bool recordRepayment({
+  /// Enregistre un remboursement et renvoie son écriture, ou `null` si le
+  /// montant est invalide.
+  ClientTransaction? recordRepayment({
     required String clientId,
     required int amount,
     required String method,
     required String note,
+    DateTime? day,
   }) {
-    final index = clients.indexWhere((client) => client.id == clientId);
-    if (index == -1 || amount <= 0) return false;
-    final client = clients[index];
-    if (amount > client.outstandingBalance) return false;
+    final client = clientById(clientId);
+    if (client == null || amount <= 0 || amount > client.outstandingBalance) {
+      return null;
+    }
     final now = DateTime.now();
+    final backdated = day != null && !DateUtils.isSameDay(day, now);
+    var date = backdated
+        ? DateTime(day.year, day.month, day.day, now.hour, now.minute)
+        : now;
+    // Jamais avant le crédit remboursé, sinon le carnet serait incohérent.
+    final since = debtOf(client).since;
+    if (since != null && date.isBefore(since)) date = since;
     final operationId = Get.find<OfflineSyncService>().createOperationId();
+    final entry = applyRepayment(
+      operationId: operationId,
+      client: client,
+      amount: amount,
+      method: method,
+      note: note.trim(),
+      date: date,
+    );
+    unawaited(_repayRemote(entry, backdated: backdated));
+    return entry;
+  }
+
+  /// Répercute un remboursement sur le solde et le carnet du client.
+  ClientTransaction applyRepayment({
+    required String operationId,
+    required Client client,
+    required int amount,
+    required String method,
+    required String note,
+    required DateTime date,
+  }) {
+    final index = clients.indexWhere((item) => item.id == client.id);
     clients[index] = client.copyWith(
-      outstandingBalance: client.outstandingBalance - amount,
-      lastActivity: now,
+      outstandingBalance: max(0, client.outstandingBalance - amount),
+      lastActivity: date,
     );
-    transactions.insert(
-      0,
-      ClientTransaction(
-        id: operationId,
-        clientId: clientId,
-        type: ClientTransactionType.repayment,
-        amount: amount,
-        date: now,
-        description: note.trim().isEmpty
-            ? 'Remboursement · $method'
-            : '${note.trim()} · $method',
-      ),
+    final entry = ClientTransaction(
+      id: operationId,
+      clientId: client.id,
+      type: ClientTransactionType.repayment,
+      amount: amount,
+      date: date,
+      description: '${note.isEmpty ? 'Remboursement' : note} · $method',
+      method: method,
+      note: note,
     );
-    unawaited(_repayRemote(clientId, amount, method, note, operationId));
-    return true;
+    transactions.insert(0, entry);
+    return entry;
   }
 
   Future<String?> _createRemoteClient(
@@ -237,11 +316,17 @@ class ClientsController extends GetxController {
     String name,
     String phone,
     String address,
+    String notes,
   ) async {
     try {
       final response = await ApiClient.instance.dio.post<Map<String, dynamic>>(
         '${ApiClient.instance.merchantPath}/clients',
-        data: {'full_name': name, 'phone': phone, 'address': address},
+        data: {
+          'full_name': name,
+          'phone': phone,
+          'address': address,
+          'notes': notes,
+        },
       );
       final index = clients.indexWhere((client) => client.id == localId);
       final serverId = response.data!['id'].toString();
@@ -258,6 +343,7 @@ class ClientsController extends GetxController {
             'full_name': name,
             'phone': phone,
             'address': address.isEmpty ? null : address,
+            'notes': notes.isEmpty ? null : notes,
           },
         );
         final index = clients.indexWhere((client) => client.id == localId);
@@ -273,25 +359,27 @@ class ClientsController extends GetxController {
     }
   }
 
-  Future<void> _updateRemoteClient(
-    String id,
-    String name,
-    String phone,
-    String address,
-  ) async {
+  Future<void> _updateRemoteClient(Client client) async {
+    // La création peut être encore en cours : attendre l’identifiant définitif.
+    final id = await ensureRemoteClient(client.id);
+    if (id == null) return;
+    final payload = {
+      'full_name': client.name,
+      'phone': client.phone,
+      'address': client.address,
+      'notes': client.notes,
+    };
     try {
       await ApiClient.instance.dio.patch<void>(
         '${ApiClient.instance.merchantPath}/clients/$id',
-        data: {'full_name': name, 'phone': phone, 'address': address},
+        data: payload,
       );
       await Get.find<RemoteDataController>().loadFromServer();
     } on DioException catch (e) {
       if (e.response == null) {
         await Get.find<OfflineSyncService>().enqueue('client.update', {
           'client_id': id,
-          'full_name': name,
-          'phone': phone,
-          'address': address,
+          ...payload,
         }, clientUpdatedAt: DateTime.now());
         return;
       }
@@ -300,61 +388,67 @@ class ClientsController extends GetxController {
     }
   }
 
-  Future<void> _deleteRemoteClient(String id) async {
+  Future<void> _deleteRemoteClient(String localId) async {
+    // La création peut être encore en cours : attendre l’identifiant définitif.
+    final id = await ensureRemoteClient(localId);
+    if (id == null) return;
     try {
       await ApiClient.instance.dio.delete<void>(
         '${ApiClient.instance.merchantPath}/clients/$id',
       );
       await Get.find<RemoteDataController>().loadFromServer();
     } on DioException catch (e) {
+      if (e.response == null) {
+        await Get.find<OfflineSyncService>().enqueue('client.delete', {
+          'client_id': id,
+        });
+        return;
+      }
       _showApiError('Client non supprimé', e);
       await Get.find<RemoteDataController>().loadFromServer();
     }
   }
 
   Future<void> _repayRemote(
-    String clientId,
-    int amount,
-    String label,
-    String note,
-    String operationId,
-  ) async {
-    final method = switch (label) {
-      'Orange Money' => 'orange_money',
-      'Moov Money' => 'moov_money',
-      _ => 'cash',
+    ClientTransaction entry, {
+    required bool backdated,
+  }) async {
+    final payload = {
+      'amount': entry.amount,
+      'payment_method': switch (entry.method) {
+        'Orange Money' => 'orange_money',
+        'Moov Money' => 'moov_money',
+        _ => 'cash',
+      },
+      'note': entry.note.isEmpty ? null : entry.note,
     };
     final sync = Get.find<OfflineSyncService>();
+    // Même clé que l’appel direct : si le serveur a déjà traité la requête
+    // mais que la réponse s’est perdue, la synchronisation ne doublera pas
+    // le remboursement.
+    Future<void> enqueue() => sync.enqueue(
+      'credit.repayment',
+      {'client_id': entry.clientId, ...payload},
+      operationId: entry.id,
+      occurredAt: entry.date,
+    );
+    // L’appel direct date toujours le remboursement du jour.
+    if (backdated) return enqueue();
     try {
       final deviceId = await sync.deviceId();
       await ApiClient.instance.dio.post<void>(
-        '${ApiClient.instance.merchantPath}/clients/$clientId/repayments',
-        data: {
-          'amount': amount,
-          'payment_method': method,
-          'note': note.trim().isEmpty ? null : note.trim(),
-        },
+        '${ApiClient.instance.merchantPath}/clients/${entry.clientId}/repayments',
+        data: payload,
         options: Options(
           headers: {
-            'Idempotency-Key': sync.idempotencyKeyFor(operationId),
+            'Idempotency-Key': sync.idempotencyKeyFor(entry.id),
             'X-Device-ID': deviceId,
           },
         ),
       );
       await Get.find<RemoteDataController>().loadFromServer();
     } on DioException catch (e) {
-      if (e.response == null) {
-        // Même clé que l’appel direct : si le serveur a déjà traité la requête
-        // mais que la réponse s’est perdue, la synchronisation ne doublera pas
-        // le remboursement.
-        await sync.enqueue('credit.repayment', {
-          'client_id': clientId,
-          'amount': amount,
-          'payment_method': method,
-          'note': note.trim().isEmpty ? null : note.trim(),
-        }, operationId: operationId);
-        return;
-      }
+      if (e.response == null) return enqueue();
       _showApiError('Remboursement non enregistré', e);
       await Get.find<RemoteDataController>().loadFromServer();
     }

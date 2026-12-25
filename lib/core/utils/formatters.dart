@@ -50,6 +50,10 @@ String formatNumber(num value) {
   return '${negative ? '−' : ''}$buffer';
 }
 
+/// Nombre suivi d’un nom accordé, par exemple `2 produits`.
+String formatCount(num value, String noun) =>
+    '${formatNumber(value)} $noun${value.abs() > 1 ? 's' : ''}';
+
 /// Montant complet, par exemple `75 000 FCFA`.
 String formatFcfa(num value) => '${formatNumber(value)} FCFA';
 
@@ -71,6 +75,19 @@ String formatLongDate(DateTime date) {
   return '${_capitalize(weekday)} ${date.day} ${_months[date.month - 1]} ${date.year}';
 }
 
+/// Date longue sans l’année, par exemple `Samedi 21 novembre`.
+String formatWeekdayDate(DateTime date) =>
+    '${_capitalize(_weekdays[date.weekday - 1])} ${date.day} ${_months[date.month - 1]}';
+
+/// Période, par exemple `15–21 novembre` ou `28 nov. – 4 déc.`.
+String formatDateRange(DateTime start, DateTime end) {
+  if (start.month != end.month) {
+    return '${formatShortDate(start)} – ${formatShortDate(end)}';
+  }
+  final days = start.day == end.day ? '${end.day}' : '${start.day}–${end.day}';
+  return '$days ${_months[end.month - 1]}';
+}
+
 /// Date courte, par exemple `21 nov. 2026`.
 String formatDate(DateTime date) =>
     '${date.day} ${_shortMonths[date.month - 1]} ${date.year}';
@@ -87,6 +104,30 @@ String formatTime(DateTime date) =>
 String formatDateTime(DateTime date) =>
     '${formatDate(date)} à ${formatTime(date)}';
 
+/// Date en toutes lettres, par exemple `21 novembre 2026`.
+String formatFullDate(DateTime date) =>
+    '${date.day} ${_months[date.month - 1]} ${date.year}';
+
+/// Date d’un reçu, par exemple `21 novembre 2026 · 14:36`.
+String formatReceiptDate(DateTime date) =>
+    '${formatFullDate(date)} · ${formatTime(date)}';
+
+/// Nom complet du mois, par exemple `Novembre`.
+String formatMonth(DateTime date) => _capitalize(_months[date.month - 1]);
+
+/// Mois abrégé, par exemple `Nov.`.
+String formatShortMonth(DateTime date) =>
+    _capitalize(_shortMonths[date.month - 1]);
+
+/// Nombre décimal à la française, par exemple `26,7`.
+String formatDecimal(num value, int decimals) =>
+    value.toStringAsFixed(decimals).replaceAll('.', ',').replaceAll('-', '−');
+
+/// Milliers sans unité, par exemple `75` ou `0,5`.
+String formatThousands(num value) => value == 0 || value.abs() >= 10000
+    ? formatNumber(value / 1000)
+    : formatDecimal(value / 1000, 1).replaceAll(',0', '');
+
 /// Date relative courte pour les notifications.
 String formatRelativeDate(DateTime date) {
   final now = DateTime.now();
@@ -101,6 +142,5 @@ String formatRelativeDate(DateTime date) {
   return formatShortDate(date);
 }
 
-String _capitalize(String value) => value.isEmpty
-    ? value
-    : '${value[0].toUpperCase()}${value.substring(1)}';
+String _capitalize(String value) =>
+    value.isEmpty ? value : '${value[0].toUpperCase()}${value.substring(1)}';

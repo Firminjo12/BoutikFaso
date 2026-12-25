@@ -1,5 +1,6 @@
 import 'package:get/get.dart';
 
+import '../../../core/api/remote_data_controller.dart';
 import '../../clients/controllers/clients_controller.dart';
 import '../../clients/models/client.dart';
 import '../../expenses/controllers/expenses_controller.dart';
@@ -7,13 +8,13 @@ import '../../products/controllers/products_controller.dart';
 import '../../sales/controllers/sales_controller.dart';
 import '../../sales/models/sale.dart';
 import '../../stock/controllers/stock_controller.dart';
-import '../../../core/api/remote_data_controller.dart';
+import '../models/activity_report.dart';
 
+/// Chiffres de l’accueil et des rapports. Ils sont calculés sur les données de
+/// l’appareil, qui contiennent aussi les opérations pas encore envoyées.
 class HomeController extends GetxController {
-  final message = 'Votre commerce, près de chez vous.'.obs;
   final revision = 0.obs;
-  final showMore = false.obs;
-  final reportPeriod = '7 jours'.obs;
+  final reportPeriod = ReportPeriod.week.obs;
   final List<Worker> _workers = [];
 
   @override
@@ -43,83 +44,41 @@ class HomeController extends GetxController {
   ClientsController get clientsController => Get.find<ClientsController>();
   ProductsController get productsController => Get.find<ProductsController>();
   StockController get stockController => Get.find<StockController>();
-
   RemoteDataController get remoteData => Get.find<RemoteDataController>();
 
-  int get revenueToday => _remoteInt(
-    'sales_total',
-    salesForDay(DateTime.now()).fold(0, (sum, sale) => sum + sale.total),
+  ActivityReport report(int days) => ActivityReport(
+    sales: salesController.sales,
+    expenses: expensesController.expenses,
+    days: days,
   );
-  int get salesToday =>
-      _remoteInt('sales_count', salesForDay(DateTime.now()).length);
-  int get expensesToday =>
-      _remoteInt('expenses_total', expensesController.todayTotal);
-  int get estimatedProfitToday => _remoteInt('estimated_net_profit', 0);
-  int get outstandingDebts =>
-      _remoteInt('credit_outstanding', clientsController.totalOutstanding);
-  int get stockAlertCount =>
-      _remoteInt('low_stock_products', stockController.alertProducts.length) +
-      _remoteInt('out_of_stock_products', 0);
 
-  List<int> get lastSevenDaysRevenue => List.generate(7, (index) {
-    final remoteDays =
-        (remoteData.weekDashboard['daily_totals'] as List?) ?? const [];
-    if (remoteDays.length == 7) {
-      return _toInt((remoteDays[index] as Map)['sales_total']);
-    }
-    final date = DateTime.now().subtract(Duration(days: 6 - index));
-    return salesForDay(date).fold(0, (sum, sale) => sum + sale.total);
-  });
+  /// Prénom de l’utilisateur, vide s’il n’est pas connu.
+  String get firstName =>
+      remoteData.activeUserName.value.trim().split(' ').first;
 
-  int _remoteInt(String key, int fallback) {
-    final value = remoteData.todayDashboard[key];
-    return value == null ? fallback : _toInt(value);
-  }
+  int get revenueToday => report(1).revenue;
 
-  int _toInt(dynamic value) => (num.tryParse(value.toString()) ?? 0).round();
-
-  List<String> get lastSevenDaysLabels => List.generate(7, (index) {
-    final date = DateTime.now().subtract(Duration(days: 6 - index));
-    const labels = ['Lu', 'Ma', 'Me', 'Je', 'Ve', 'Sa', 'Di'];
-    return labels[date.weekday - 1];
-  });
-
-  List<({String name, int quantity, int revenue})> get bestSellers {
-    final totals = <String, ({int quantity, int revenue})>{};
-    for (final sale in salesController.sales) {
-      for (final line in sale.lines) {
-        final current = totals[line.productName] ?? (quantity: 0, revenue: 0);
-        totals[line.productName] = (
-          quantity: current.quantity + line.quantity,
-          revenue: current.revenue + line.total,
-        );
-      }
-    }
-    return totals.entries
-        .map(
-          (entry) => (
-            name: entry.key,
-            quantity: entry.value.quantity,
-            revenue: entry.value.revenue,
-          ),
+  /// Espèces encaissées aujourd’hui, dépenses du jour déduites.
+  int get cashToday {
+    final today = report(1);
+    final repayments = clientsController.transactions
+        .where(
+          (item) =>
+              item.type == ClientTransactionType.repayment &&
+              item.method == PaymentMethod.cash.label &&
+              !item.date.isBefore(today.start),
         )
-        .toList()
-      ..sort((a, b) => b.quantity.compareTo(a.quantity));
+        .fold(0, (sum, item) => sum + item.amount);
+    return today.paidByMethod[PaymentMethod.cash]! +
+        repayments -
+        expensesController.todayTotal;
   }
 
-  List<Sale> get latestSales => salesController.sales.take(5).toList();
-  List<ClientTransaction> get latestRepayments =>
-      clientsController.transactions
-          .where((item) => item.type == ClientTransactionType.repayment)
-          .toList()
-        ..sort((a, b) => b.date.compareTo(a.date));
+  int get overdueDebts => clientsController.openDebts
+      .where((debt) => debt.status == DebtStatus.overdue)
+      .fold(0, (sum, debt) => sum + debt.balance);
 
-  List<Sale> salesForDay(DateTime day) => salesController.sales
-      .where(
-        (sale) =>
-            sale.date.year == day.year &&
-            sale.date.month == day.month &&
-            sale.date.day == day.day,
-      )
-      .toList();
+  /// Ventes, de la plus récente à la plus ancienne.
+  List<Sale> get latestSales =>
+      salesController.sales.toList()..sort((a, b) => b.date.compareTo(a.date));
 }

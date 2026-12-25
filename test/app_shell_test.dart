@@ -21,10 +21,8 @@ void main() {
         getPages: [
           GetPage<void>(
             name: AppRoutes.home,
-            page: () => const AppShell(
-              title: 'Accueil',
-              child: SizedBox.shrink(),
-            ),
+            page: () =>
+                const AppShell(title: 'Accueil', child: SizedBox.shrink()),
           ),
         ],
       ),
@@ -38,26 +36,20 @@ void main() {
     expect(find.text('Menu'), findsOneWidget);
   });
 
-  testWidgets('les écrans secondaires masquent la barre mobile', (
-    tester,
-  ) async {
+  testWidgets('les écrans secondaires gardent la barre mobile', (tester) async {
     await tester.pumpWidget(
       GetMaterialApp(
         initialRoute: AppRoutes.home,
         getPages: [
           GetPage<void>(
             name: AppRoutes.home,
-            page: () => const AppShell(
-              title: 'Accueil',
-              child: SizedBox.shrink(),
-            ),
+            page: () =>
+                const AppShell(title: 'Accueil', child: SizedBox.shrink()),
           ),
           GetPage<void>(
             name: AppRoutes.products,
-            page: () => const AppShell(
-              title: 'Produits',
-              child: SizedBox.shrink(),
-            ),
+            page: () =>
+                const AppShell(title: 'Produits', child: SizedBox.shrink()),
           ),
         ],
       ),
@@ -68,7 +60,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Produits'), findsOneWidget);
-    expect(find.text('Caisse'), findsNothing);
+    expect(find.text('Caisse'), findsOneWidget);
     expect(find.byIcon(Icons.arrow_back), findsOneWidget);
   });
 }

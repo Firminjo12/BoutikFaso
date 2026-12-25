@@ -1,6 +1,5 @@
 import 'package:get/get.dart';
 
-import '../../../core/api/offline_sync_service.dart';
 import '../../../core/api/remote_data_controller.dart';
 import '../../cashier/bindings/cashier_binding.dart';
 import '../../expenses/controllers/expenses_controller.dart';
@@ -17,9 +16,6 @@ class AppDataBinding extends Bindings {
     }
     if (!Get.isRegistered<RemoteDataController>()) {
       Get.put<RemoteDataController>(RemoteDataController(), permanent: true);
-    }
-    if (!Get.isRegistered<OfflineSyncService>()) {
-      Get.put<OfflineSyncService>(OfflineSyncService(), permanent: true);
     }
     if (!Get.isRegistered<NotificationsController>()) {
       Get.put<NotificationsController>(

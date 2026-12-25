@@ -17,6 +17,9 @@ class CartController extends GetxController {
 
   final ProductsController productsController;
   final quantities = <String, int>{}.obs;
+
+  /// Remise en FCFA accordée sur la vente en cours.
+  final discount = 0.obs;
   final searchQuery = ''.obs;
   final selectedCategory = 'Toutes'.obs;
   Worker? _productsWorker;
@@ -36,19 +39,29 @@ class CartController extends GetxController {
     super.onClose();
   }
 
-  List<Product> get filteredProducts {
+  List<Product> get _searchResults {
     final query = searchQuery.value.trim().toLowerCase();
-    return productsController.products.where((product) {
-      final matchesQuery =
-          query.isEmpty ||
-          product.name.toLowerCase().contains(query) ||
-          product.sku.toLowerCase().contains(query);
-      final matchesCategory =
-          selectedCategory.value == 'Toutes' ||
-          product.category == selectedCategory.value;
-      return matchesQuery && matchesCategory;
-    }).toList();
+    return productsController.products
+        .where(
+          (product) =>
+              query.isEmpty ||
+              product.name.toLowerCase().contains(query) ||
+              product.sku.toLowerCase().contains(query),
+        )
+        .toList();
   }
+
+  List<Product> get filteredProducts => _searchResults
+      .where(
+        (product) =>
+            selectedCategory.value == 'Toutes' ||
+            product.category == selectedCategory.value,
+      )
+      .toList();
+
+  /// Produits vendables, sans filtre de catégorie (caisse hors ligne).
+  List<Product> get availableProducts =>
+      _searchResults.where((product) => product.quantity > 0).toList();
 
   List<CartLine> get lines {
     final result = <CartLine>[];
@@ -63,7 +76,9 @@ class CartController extends GetxController {
 
   int get itemCount =>
       quantities.values.fold(0, (sum, quantity) => sum + quantity);
-  int get total => lines.fold(0, (sum, line) => sum + line.total);
+  int get subtotal => lines.fold(0, (sum, line) => sum + line.total);
+  bool get discountTooHigh => discount.value > subtotal;
+  int get total => discountTooHigh ? 0 : subtotal - discount.value;
 
   bool addProduct(Product product) {
     final current = quantities[product.id] ?? 0;
@@ -94,7 +109,10 @@ class CartController extends GetxController {
 
   void remove(String productId) => quantities.remove(productId);
 
-  void clear() => quantities.clear();
+  void clear() {
+    quantities.clear();
+    discount.value = 0;
+  }
 
   void _reconcileWithCatalogue(List<Product> products) {
     final byId = {for (final product in products) product.id: product};

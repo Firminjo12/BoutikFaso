@@ -11,15 +11,21 @@ import '../models/expense.dart';
 class ExpensesController extends GetxController {
   final expenses = <Expense>[].obs;
   final selectedFilter = 'Toutes'.obs;
+  final Map<String, Future<String?>> _pendingExpenseCreates = {};
 
   static const categories = <String>[
-    'Approvisionnement',
     'Transport',
     'Électricité',
     'Loyer',
-    'Emballage',
+    'Approvisionnement',
     'Autres',
   ];
+
+  /// Premier des sept derniers jours, aujourd’hui compris.
+  static DateTime get weekStart {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day - 6);
+  }
 
   List<Expense> get filteredExpenses {
     final items = expenses
@@ -51,6 +57,15 @@ class ExpensesController extends GetxController {
         .fold(0, (sum, item) => sum + item.amount);
   }
 
+  int get weekTotal {
+    final start = weekStart;
+    final now = DateTime.now();
+    final end = DateTime(now.year, now.month, now.day + 1);
+    return expenses
+        .where((item) => !item.date.isBefore(start) && item.date.isBefore(end))
+        .fold(0, (sum, item) => sum + item.amount);
+  }
+
   void addExpense({
     required String description,
     required String category,
@@ -67,7 +82,7 @@ class ExpensesController extends GetxController {
       note: note.trim(),
     );
     expenses.insert(0, item);
-    unawaited(_persistExpense(item));
+    _pendingExpenseCreates[item.id] = _persistExpense(item);
   }
 
   void deleteExpense(String id) {
@@ -75,11 +90,12 @@ class ExpensesController extends GetxController {
     unawaited(_deleteExpense(id));
   }
 
-  Future<void> _persistExpense(Expense expense) async {
+  /// Renvoie l’identifiant définitif, ou `null` si la création est refusée.
+  Future<String?> _persistExpense(Expense expense) async {
     final sync = Get.find<OfflineSyncService>();
     final operationId = sync.createOperationId();
     try {
-      await ApiClient.instance.dio.post<void>(
+      final response = await ApiClient.instance.dio.post<Map<String, dynamic>>(
         '${ApiClient.instance.merchantPath}/expenses',
         data: {
           'label': expense.description,
@@ -93,23 +109,33 @@ class ExpensesController extends GetxController {
         ),
       );
       await Get.find<RemoteDataController>().loadFromServer();
+      return response.data?['id']?.toString();
     } on DioException catch (e) {
       if (e.response == null) {
-        final id = await sync.enqueue('expense.create', {
-          'label': expense.description,
-          'category': expense.category,
-          'amount': expense.amount,
-          'note': expense.note.isEmpty ? null : expense.note,
-          'spent_at': expense.date.toUtc().toIso8601String(),
-        }, operationId: operationId, occurredAt: expense.date);
+        final id = await sync.enqueue(
+          'expense.create',
+          {
+            'label': expense.description,
+            'category': expense.category,
+            'amount': expense.amount,
+            'note': expense.note.isEmpty ? null : expense.note,
+            'spent_at': expense.date.toUtc().toIso8601String(),
+          },
+          operationId: operationId,
+          occurredAt: expense.date,
+        );
         final index = expenses.indexWhere((item) => item.id == expense.id);
         if (index >= 0) {
           expenses[index] = Expense(
-            id: id, description: expense.description, category: expense.category,
-            amount: expense.amount, date: expense.date, note: expense.note,
+            id: id,
+            description: expense.description,
+            category: expense.category,
+            amount: expense.amount,
+            date: expense.date,
+            note: expense.note,
           );
         }
-        return;
+        return id;
       }
       final data = e.response?.data;
       Get.snackbar(
@@ -117,16 +143,27 @@ class ExpensesController extends GetxController {
         data is Map ? '${data['detail']}' : e.message ?? 'Erreur serveur.',
       );
       await Get.find<RemoteDataController>().loadFromServer();
+      return null;
     }
   }
 
-  Future<void> _deleteExpense(String id) async {
+  Future<void> _deleteExpense(String localId) async {
+    // La création peut être encore en cours : attendre l’identifiant définitif.
+    final pending = _pendingExpenseCreates[localId];
+    final id = pending == null ? localId : await pending;
+    if (id == null) return;
     try {
       await ApiClient.instance.dio.delete<void>(
         '${ApiClient.instance.merchantPath}/expenses/$id',
       );
       await Get.find<RemoteDataController>().loadFromServer();
     } on DioException catch (e) {
+      if (e.response == null) {
+        await Get.find<OfflineSyncService>().enqueue('expense.delete', {
+          'expense_id': id,
+        });
+        return;
+      }
       final data = e.response?.data;
       Get.snackbar(
         'Dépense non annulée',

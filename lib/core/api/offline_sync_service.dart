@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 
+import '../../modules/sales/controllers/sales_controller.dart';
 import 'api_client.dart';
 import 'remote_data_controller.dart';
 
@@ -13,16 +14,32 @@ import 'remote_data_controller.dart';
 class OfflineSyncService extends GetxService with WidgetsBindingObserver {
   final pendingCount = 0.obs;
   final pendingOperations = <Map<String, dynamic>>[].obs;
+
+  /// Opérations confirmées par le dernier envoi qui en contenait.
+  final confirmedOperations = <Map<String, dynamic>>[].obs;
+
+  /// Serveur injoignable : seules les données de l’appareil sont disponibles.
+  final offline = false.obs;
   final conflicts = 0.obs;
   final syncing = false.obs;
   final lastSyncAt = Rxn<DateTime>();
   final lastError = ''.obs;
   final ApiClient _api = ApiClient.instance;
   Timer? _retryTimer;
+
+  /// Envoi simulé du mode local, voir [synchronize].
+  Timer? _demoTimer;
+  static const demoDuration = Duration(seconds: 4);
+  static const _noAnswer = 'Le serveur ne répond pas. Rien n’est perdu.';
+  String? _restoredScope;
   String? _deviceId;
   bool _running = false;
   bool _syncRequested = false;
   Future<void> _queueLock = Future<void>.value();
+
+  /// Opérations dont l’effet est déjà présent dans les contrôleurs. Elles ne
+  /// doivent pas être rejouées tant que l’état en mémoire n’est pas rechargé.
+  final appliedInMemory = <String>{};
 
   /// Sérialise les lectures/écritures de la file locale. Sans ce verrou,
   /// une opération ajoutée pendant un envoi pouvait être écrasée.
@@ -52,19 +69,52 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
   Future<String> _cursorKey(String merchant) async =>
       'boutik_faso.sync.cursor.${await _scopeKey(merchant)}';
 
+  Future<String> _lastSyncKey(String merchant) async =>
+      'boutik_faso.sync.last.${await _scopeKey(merchant)}';
+
+  Future<void> _saveLastSync(String merchant) async {
+    final now = DateTime.now();
+    lastSyncAt.value = now;
+    await _api.storage.write(
+      key: await _lastSyncKey(merchant),
+      value: now.toIso8601String(),
+    );
+  }
+
   @override
   void onInit() {
     super.onInit();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(restorePendingOperations());
     _retryTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       unawaited(syncNow());
     });
+  }
+
+  /// Recharge la file persistée après une ouverture de session locale.
+  Future<void> restorePendingOperations() async {
+    final merchant = await _api.merchantId;
+    if (merchant == null || merchant.isEmpty) return;
+    try {
+      await _readQueue(merchant);
+      final scope = await _scopeKey(merchant);
+      if (scope == _restoredScope) return;
+      _restoredScope = scope;
+      lastError.value = '';
+      confirmedOperations.clear();
+      lastSyncAt.value = DateTime.tryParse(
+        await _api.storage.read(key: await _lastSyncKey(merchant)) ?? '',
+      );
+    } catch (_) {
+      // La session peut ne pas être initialisée au démarrage du service.
+    }
   }
 
   @override
   void onClose() {
     WidgetsBinding.instance.removeObserver(this);
     _retryTimer?.cancel();
+    _demoTimer?.cancel();
     super.onClose();
   }
 
@@ -73,7 +123,10 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) unawaited(syncNow());
   }
 
-  void _publishQueue(List<Map<String, dynamic>> queue) {
+  void _publishQueue(List<Map<String, dynamic>> stored) {
+    final queue = stored
+        .where((item) => item['status'] != confirmedStatus)
+        .toList();
     pendingOperations.assignAll(queue);
     pendingCount.value = queue.length;
     conflicts.value = queue
@@ -126,9 +179,7 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
   /// Identifiant d’appareil partagé entre les appels directs et la file de
   /// synchronisation. Same device id = même idempotence côté serveur.
   Future<String> deviceId() async {
-    _deviceId ??= await _api.storage.read(
-      key: 'boutik_faso.sync.device_id',
-    );
+    _deviceId ??= await _api.storage.read(key: 'boutik_faso.sync.device_id');
     _deviceId ??= _uuid();
     await _api.storage.write(
       key: 'boutik_faso.sync.device_id',
@@ -151,6 +202,9 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
       throw StateError('Aucune boutique active.');
     }
     final id = operationId ?? _uuid();
+    // L’écran a déjà été mis à jour par l’appelant (ou va l’être) : on marque
+    // l’opération avant l’écriture pour qu’aucun rechargement ne la rejoue.
+    appliedInMemory.add(id);
     await _withQueueLock(() async {
       final queue = await _readQueue(merchant);
       if (!queue.any((item) => item['operation_id'] == id)) {
@@ -173,13 +227,132 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
     return id;
   }
 
-  Future<void> syncNow() async {
+  /// État d’une opération confirmée par l’envoi simulé. Elle reste stockée :
+  /// sans serveur, la file est la seule copie des données.
+  static const confirmedStatus = 'confirmed';
+
+  /// Synchronisation demandée par l’utilisateur. Sans serveur configuré, le
+  /// retour d’Internet est simulé comme dans la maquette.
+  Future<void> synchronize() async {
+    if (!ApiClient.localOnlyMode) {
+      await (conflicts.value > 0 ? retryBlocked() : syncNow(manual: true));
+      return;
+    }
+    if (syncing.value) return;
+    syncing.value = true;
+    lastError.value = '';
+    _demoTimer = Timer(demoDuration, () => unawaited(_confirmDemo()));
+  }
+
+  void simulateNetworkError() {
+    if (!ApiClient.localOnlyMode || !syncing.value) return;
+    _demoTimer?.cancel();
+    syncing.value = false;
+    offline.value = true;
+    lastError.value = _noAnswer;
+  }
+
+  Future<void> _confirmDemo() async {
+    try {
+      final merchant = await _api.merchantId;
+      if (merchant == null || merchant.isEmpty) return;
+      await _withQueueLock(() async {
+        final queue = await _readQueue(merchant);
+        final confirmed = queue
+            .where((item) => item['status'] != confirmedStatus)
+            .toList();
+        for (final item in confirmed) {
+          item['status'] = confirmedStatus;
+        }
+        await _writeQueue(merchant, queue);
+        confirmedOperations.assignAll(confirmed);
+      });
+      if (Get.isRegistered<SalesController>()) {
+        final sales = Get.find<SalesController>().sales;
+        sales.assignAll([
+          for (final sale in sales) sale.copyWith(pending: false),
+        ]);
+      }
+      await _saveLastSync(merchant);
+      offline.value = false;
+    } finally {
+      syncing.value = false;
+    }
+  }
+
+  static bool _isDelete(Map<String, dynamic> operation) =>
+      operation['operation_type'].toString().endsWith('.delete');
+
+  /// Envoie une suppression par son endpoint REST : `/sync/push` n’accepte
+  /// aucun type de suppression et refuserait le lot entier.
+  /// Renvoie `true` si la suppression est confirmée.
+  Future<bool> _pushDelete(
+    String merchant,
+    Map<String, dynamic> operation,
+  ) async {
+    final payload = (operation['payload'] as Map).cast<String, dynamic>();
+    final (collection, entityId) = switch (operation['operation_type']) {
+      'product.delete' => ('products', payload['product_id']),
+      'client.delete' => ('clients', payload['client_id']),
+      'expense.delete' => ('expenses', payload['expense_id']),
+      'category.delete' => ('categories', payload['category_id']),
+      _ => throw StateError('Suppression inconnue.'),
+    };
+    String? status;
+    String? message;
+    // Sans identifiant, l’élément n’a jamais existé côté serveur.
+    if (entityId != null) {
+      try {
+        await _api.dio.delete<void>(
+          '/merchants/$merchant/$collection/$entityId',
+        );
+      } on DioException catch (error) {
+        final code = error.response?.statusCode;
+        // Panne réseau, session expirée ou erreur serveur : on réessaiera.
+        if (code == null || code == 401 || code >= 500) rethrow;
+        if (code != 404) {
+          final details = error.response?.data;
+          status = code == 409 ? 'conflict' : 'rejected';
+          message = details is Map && details['detail'] != null
+              ? details['detail'].toString()
+              : 'Suppression refusée par le serveur.';
+        }
+      }
+    }
+    return _withQueueLock(() async {
+      final latest = await _readQueue(merchant);
+      final index = latest.indexWhere(
+        (row) => row['operation_id'] == operation['operation_id'],
+      );
+      if (index == -1) return false;
+      // La création est encore bloquée : garder la suppression après elle,
+      // sinon une nouvelle tentative recréerait l’élément supprimé.
+      if (status == null &&
+          latest.any((row) => row['operation_id'] == entityId)) {
+        status = 'conflict';
+        message = 'La création de cet élément n’est pas encore synchronisée.';
+      }
+      if (status == null) {
+        latest.removeAt(index);
+      } else {
+        latest[index]['status'] = status;
+        latest[index]['message'] = message;
+      }
+      await _writeQueue(merchant, latest);
+      return status == null;
+    });
+  }
+
+  Future<void> syncNow({bool manual = false}) async {
+    if (ApiClient.localOnlyMode) return;
     if (_running) {
       _syncRequested = true;
       return;
     }
     _running = true;
-    syncing.value = true;
+    // Hors ligne, les essais automatiques ne doivent pas faire clignoter l’état.
+    syncing.value = manual || !offline.value;
+    final confirmed = <Map<String, dynamic>>[];
     try {
       final merchant = await _api.merchantId;
       if (merchant == null || merchant.isEmpty) return;
@@ -193,12 +366,27 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
       while (true) {
         final batch = await _withQueueLock(() async {
           final queue = await _readQueue(merchant);
-          return queue
+          final pending = queue
               .where((item) => item['status'] == 'pending')
+              .toList();
+          // Conserver l’ordre : une suppression part seule, après les
+          // opérations qui la précèdent.
+          if (pending.isNotEmpty && _isDelete(pending.first)) {
+            return [pending.first];
+          }
+          return pending
+              .takeWhile((item) => !_isDelete(item))
               .take(500)
               .toList();
         });
         if (batch.isEmpty) break;
+        if (_isDelete(batch.first)) {
+          if (await _pushDelete(merchant, batch.first)) {
+            confirmed.add(batch.first);
+          }
+          serverChanged = true;
+          continue;
+        }
 
         final response = await _api.dio.post<Map<String, dynamic>>(
           '/sync/push',
@@ -243,7 +431,7 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
             }
             final status = result['status']?.toString();
             if (status == 'applied' || status == 'duplicate') {
-              latest.removeAt(index);
+              confirmed.add(latest.removeAt(index));
               progress = true;
             } else if (status == 'conflict' || status == 'rejected') {
               latest[index]['status'] = status;
@@ -272,10 +460,7 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
       while (true) {
         final pulled = await _api.dio.get<Map<String, dynamic>>(
           '/sync/pull',
-          queryParameters: {
-            'cursor': ?cursor,
-            'limit': 500,
-          },
+          queryParameters: {'cursor': ?cursor, 'limit': 500},
         );
         final pullData = pulled.data ?? const <String, dynamic>{};
         serverChanged =
@@ -292,9 +477,7 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
               (key) => (pullData[key] as List<dynamic>? ?? const []).isNotEmpty,
             );
         final nextCursor = pullData['next_cursor']?.toString();
-        if (nextCursor == null ||
-            nextCursor.isEmpty ||
-            nextCursor == cursor) {
+        if (nextCursor == null || nextCursor.isEmpty || nextCursor == cursor) {
           break;
         }
         cursor = nextCursor;
@@ -304,18 +487,25 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
         );
         if (pullData['has_more'] != true) break;
       }
-      lastSyncAt.value = DateTime.now();
+      await _saveLastSync(merchant);
+      offline.value = false;
       if (serverChanged && Get.isRegistered<RemoteDataController>()) {
         unawaited(Get.find<RemoteDataController>().loadFromServer());
       }
     } on DioException catch (error) {
       final details = error.response?.data;
-      lastError.value = details is Map && details['detail'] != null
+      offline.value =
+          error.type == DioExceptionType.connectionError ||
+          error.type == DioExceptionType.connectionTimeout;
+      lastError.value = offline.value
+          ? ''
+          : details is Map && details['detail'] != null
           ? details['detail'].toString()
-          : 'En attente du réseau.';
-    } catch (error) {
-      lastError.value = error.toString();
+          : _noAnswer;
+    } catch (_) {
+      lastError.value = 'La synchronisation a échoué. Rien n’est perdu.';
     } finally {
+      if (confirmed.isNotEmpty) confirmedOperations.assignAll(confirmed);
       syncing.value = false;
       _running = false;
       if (_syncRequested) {
@@ -340,6 +530,6 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
       }
       if (changed) await _writeQueue(merchant, queue);
     });
-    await syncNow();
+    await syncNow(manual: true);
   }
 }

@@ -55,10 +55,13 @@ class NotificationsController extends GetxController {
       );
     }
 
-    final debtors = _clients.clients
-        .where((client) => client.outstandingBalance > 0)
-        .toList()
-      ..sort((a, b) => b.outstandingBalance.compareTo(a.outstandingBalance));
+    final debtors =
+        _clients.clients
+            .where((client) => client.outstandingBalance > 0)
+            .toList()
+          ..sort(
+            (a, b) => b.outstandingBalance.compareTo(a.outstandingBalance),
+          );
     for (final client in debtors.take(3)) {
       entries.add(
         AppNotification(
@@ -98,7 +101,7 @@ class NotificationsController extends GetxController {
           read: _dismissed.contains('sync-pending'),
         ),
       );
-    } else {
+    } else if (lastSyncAt != null && !_sync.offline.value) {
       entries.add(
         AppNotification(
           id: 'sync-ok',
