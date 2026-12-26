@@ -5,6 +5,7 @@ import '../../../core/routes/app_routes.dart';
 import '../../../core/widgets/mockup_widgets.dart';
 import '../controllers/auth_controller.dart';
 import '../widgets/auth_page_frame.dart';
+import '../widgets/social_sign_in.dart';
 
 class AuthView extends StatefulWidget {
   const AuthView({super.key});
@@ -100,6 +101,7 @@ class _AuthViewState extends State<AuthView> {
                 busy: busy,
               ),
             ),
+            SocialSignInButtons(enabled: !busy),
             if (!registering) ...[
               const SizedBox(height: 16),
               const ForgotPasswordButton(),
