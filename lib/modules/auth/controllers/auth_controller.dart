@@ -2,10 +2,12 @@ import 'package:dio/dio.dart';
 import 'package:get/get.dart';
 
 import '../../../core/api/api_client.dart';
+import '../../../core/api/offline_accounts.dart';
 import '../../../core/api/offline_sync_service.dart';
 import '../../../core/api/remote_data_controller.dart';
 import '../../../core/routes/app_routes.dart';
 import '../../shared/bindings/app_data_binding.dart';
+import '../../shop/controllers/shop_controller.dart';
 
 class AuthController extends GetxController {
   final api = ApiClient.instance;
@@ -32,55 +34,19 @@ class AuthController extends GetxController {
 
   RxBool get isBusy => busy;
 
+  ShopController get _shop => Get.isRegistered<ShopController>()
+      ? Get.find<ShopController>()
+      : Get.put<ShopController>(ShopController(), permanent: true);
+
+  /// Ouvre l’accueil une fois l’état de la boutique connu : la navigation en
+  /// dépend.
+  Future<void> _goHome() async {
+    await _shop.load();
+    Get.offAllNamed<void>(AppRoutes.home);
+  }
+
   Future<void> login({required String phone, required String pin}) =>
       submit(identifier: phone, password: pin);
-
-  Future<void> register({
-    required String merchantName,
-    required String fullName,
-    required String address,
-    required String phone,
-    required String pin,
-    String? email,
-    Map<String, dynamic> shopSetup = const {},
-  }) async {
-    if (busy.value) return;
-    busy.value = true;
-    errorMessage.value = '';
-    _credentials = (phone, pin);
-    try {
-      if (ApiClient.localOnlyMode) {
-        await _startLocalSession(merchantName);
-        return;
-      }
-      final response = await api.dio.post<Map<String, dynamic>>(
-        '/auth/register',
-        data: {
-          'full_name': fullName.trim(),
-          'phone': phone.trim(),
-          'password': pin,
-          if (email != null && email.isNotEmpty) 'email': email,
-        },
-      );
-      await api.saveTokens(response.data!);
-      final merchantId = response.data?['active_merchant_id']?.toString();
-      if (merchantId == null || merchantId.isEmpty) {
-        Get.offAllNamed<void>(AppRoutes.createMerchant);
-        return;
-      }
-      api.selectMerchant(merchantId);
-      await _cacheAccountId();
-      await _rememberOffline();
-      Get.offAllNamed<void>(AppRoutes.home);
-    } on DioException catch (error) {
-      final detail = error.response?.data is Map
-          ? (error.response?.data as Map)['detail']?.toString()
-          : null;
-      errorMessage.value = detail ?? _networkMessage(error);
-    } finally {
-      busy.value = false;
-    }
-  }
 
   @override
   void onInit() {
@@ -95,23 +61,21 @@ class AuthController extends GetxController {
         final merchantId = await api.merchantId;
         if (merchantId != null && merchantId.isNotEmpty) {
           api.selectMerchant(merchantId);
-          Get.offAllNamed<void>(AppRoutes.home);
+          await _goHome();
         }
       }
       return;
     }
     final merchantId = await api.merchantId;
     if (token == null) return;
-    if (merchantId == null || merchantId.isEmpty) {
-      Get.offAllNamed<void>(AppRoutes.createMerchant);
-      return;
+    if (merchantId != null && merchantId.isNotEmpty) {
+      api.selectMerchant(merchantId);
     }
-    api.selectMerchant(merchantId);
     try {
       final response = await api.dio.get<Map<String, dynamic>>('/me');
       final userId = response.data?['user']?['id']?.toString();
       if (userId != null && userId.isNotEmpty) await api.setAccountId(userId);
-      Get.offAllNamed<void>(AppRoutes.home);
+      await _goHome();
     } on DioException catch (error) {
       if (error.response?.statusCode == 401 ||
           error.response?.statusCode == 403) {
@@ -119,7 +83,7 @@ class AuthController extends GetxController {
         api.selectMerchant('');
         return;
       }
-      Get.offAllNamed<void>(AppRoutes.home);
+      await _goHome();
     }
   }
 
@@ -147,7 +111,7 @@ class AuthController extends GetxController {
       await api.resumeOffline(account);
       AppDataBinding().dependencies();
       Get.find<OfflineSyncService>().offline.value = true;
-      Get.offAllNamed<void>(AppRoutes.home);
+      await _goHome();
     } finally {
       busy.value = false;
     }
@@ -195,11 +159,15 @@ class AuthController extends GetxController {
     _credentials = (identifier, password);
     try {
       if (ApiClient.localOnlyMode) {
-        await _startLocalSession(
-          registering
-              ? 'Ma boutique'
-              : await api.offlineAccounts.merchantName(identifier),
-        );
+        if (registering) {
+          await _registerLocal(
+            identifier: identifier,
+            password: password,
+            fullName: fullName,
+          );
+        } else {
+          await _loginLocal(identifier, password);
+        }
         return;
       }
       late final Map<String, dynamic> data;
@@ -223,14 +191,14 @@ class AuthController extends GetxController {
       }
       await api.saveTokens(data);
       final merchantId = data['active_merchant_id']?.toString();
-      if (merchantId == null || merchantId.isEmpty) {
-        Get.offAllNamed<void>(AppRoutes.createMerchant);
-        return;
-      }
-      api.selectMerchant(merchantId);
       await _cacheAccountId();
-      await _rememberOffline();
-      Get.offAllNamed<void>(AppRoutes.home);
+      if (merchantId != null && merchantId.isNotEmpty) {
+        api.selectMerchant(merchantId);
+        await _rememberOffline();
+      }
+      // Sans boutique, l’accueil propose « Créer ma boutique ».
+      isRegister.value = false;
+      await _goHome();
     } on DioException catch (error) {
       final detail = error.response?.data is Map
           ? (error.response?.data as Map)['detail']?.toString()
@@ -260,58 +228,165 @@ class AuthController extends GetxController {
     _ => 'Vérifiez votre connexion et vos identifiants.',
   };
 
-  Future<void> createMerchant(String name) async {
-    final normalizedName = name.trim();
-    if (busy.value || normalizedName.length < 2) return;
-    busy.value = true;
+  /// Crée la boutique sur le serveur à l’envoi du dossier. Renvoie une
+  /// erreur, ou `null` une fois la boutique ouverte dans la session.
+  Future<String?> createMerchant(String name) async {
     try {
-      if (ApiClient.localOnlyMode) {
-        await _startLocalSession(normalizedName);
-        return;
-      }
       final response = await api.dio.post<Map<String, dynamic>>(
         '/merchants',
-        data: {'name': normalizedName},
+        data: {'name': name.trim()},
       );
       final merchantId = response.data?['id']?.toString();
       if (merchantId == null || merchantId.isEmpty) {
-        throw const FormatException('Réponse de boutique invalide.');
+        return 'Réponse du serveur invalide. Réessayez.';
       }
       final session = await api.dio.post<Map<String, dynamic>>(
         '/merchants/$merchantId/switch',
       );
       await api.saveTokens(session.data!);
+      await api.setMerchantId(merchantId);
       api.selectMerchant(merchantId);
       await _cacheAccountId();
       await _rememberOffline();
-      Get.offAllNamed<void>(AppRoutes.home);
+      return null;
     } on DioException catch (error) {
       final detail = error.response?.data is Map
           ? (error.response?.data as Map)['detail']?.toString()
           : null;
-      Get.snackbar(
-        'Boutique impossible à créer',
-        detail ?? 'Vérifiez votre connexion.',
-      );
-    } catch (error) {
-      Get.snackbar('Boutique impossible à créer', error.toString());
-    } finally {
-      busy.value = false;
+      return detail ?? 'Boutique impossible à créer. Vérifiez votre connexion.';
     }
   }
 
-  Future<void> _startLocalSession(String? merchantName) async {
-    final cleanName = merchantName?.trim();
-    await api.startLocalSession(
-      merchantName: cleanName == null || cleanName.isEmpty
-          ? 'Ma boutique'
-          : cleanName,
+  /// Crée un compte propre à cet appareil : ses données sont séparées de
+  /// celles des autres comptes.
+  Future<void> _registerLocal({
+    required String identifier,
+    required String password,
+    required String fullName,
+  }) async {
+    _credentials = null;
+    final accounts = api.offlineAccounts;
+    if (await accounts.exists(identifier)) {
+      errorMessage.value =
+          'Un compte existe déjà avec ce téléphone. Connectez-vous.';
+      return;
+    }
+    final accountId = 'local-${DateTime.now().microsecondsSinceEpoch}';
+    final merchantId = '$accountId-shop';
+    await api.startLocalSession(accountId: accountId, merchantId: merchantId);
+    await api.updateLocalProfile({
+      'user_name': fullName.trim(),
+      'user_phone': identifier.trim(),
+      'merchant_name': '',
+      'shop_status': 'none',
+    });
+    await accounts.remember(
+      identifier: identifier,
+      password: password,
+      account: (accountId: accountId, merchantId: merchantId, merchantName: ''),
     );
-    await _rememberOffline();
+    // Pas encore de boutique : l’accueil propose de la créer.
+    await _openLocalShop();
+  }
+
+  /// Ouvre la boutique d’un compte de l’appareil, mot de passe vérifié.
+  Future<void> _loginLocal(String identifier, String password) async {
+    _credentials = null;
+    final account = await api.offlineAccounts.verify(identifier, password);
+    if (account == null) {
+      errorMessage.value = _wrongCredentials;
+      return;
+    }
+    await api.startLocalSession(
+      accountId: account.accountId,
+      merchantId: account.merchantId,
+    );
+    final profile = await api.localProfile();
+    await api.updateLocalProfile({
+      if ((profile['merchant_name'] ?? '').isEmpty)
+        'merchant_name': account.merchantName,
+      if ((profile['user_phone'] ?? '').isEmpty)
+        'user_phone': identifier.trim(),
+    });
+    await _openLocalShop();
+  }
+
+  Future<void> _renameLocalMerchant(String name) async {
+    await api.updateLocalProfile({'merchant_name': name});
+    final accountId = await api.accountId;
+    if (accountId != null) {
+      await api.offlineAccounts.renameMerchant(accountId, name);
+    }
+  }
+
+  /// Message affiché quand la modification passe par le serveur.
+  static const serverOnly =
+      'Cette modification sera disponible une fois le serveur branché.';
+
+  /// Modifie le nom et l’adresse de la boutique. Renvoie une erreur ou `null`.
+  Future<String?> updateShop({
+    required String name,
+    required String address,
+  }) async {
+    if (!ApiClient.localOnlyMode) return serverOnly;
+    final cleanName = name.trim();
+    final remote = Get.find<RemoteDataController>();
+    final changed =
+        cleanName != remote.activeMerchantName.value ||
+        address.trim() != remote.activeMerchantAddress.value;
+    await _renameLocalMerchant(cleanName);
+    await api.updateLocalProfile({'merchant_address': address.trim()});
+    // Une boutique validée dont le nom ou l’adresse change est revérifiée.
+    if (changed) await _shop.markChanged();
+    remote.activeMerchantName.value = cleanName;
+    remote.activeMerchantAddress.value = address.trim();
+    return null;
+  }
+
+  /// Modifie le nom, le téléphone et, si demandé, le mot de passe du compte.
+  /// Renvoie une erreur ou `null`.
+  Future<String?> updateAccount({
+    required String fullName,
+    required String phone,
+    String currentPassword = '',
+    String newPassword = '',
+  }) async {
+    if (!ApiClient.localOnlyMode) return serverOnly;
+    final accounts = api.offlineAccounts;
+    final profile = await api.localProfile();
+    final oldPhone = profile['user_phone'] ?? '';
+    final newPhone = phone.trim();
+    OfflineAccount? account;
+    if (newPassword.isNotEmpty) {
+      account = await accounts.verify(oldPhone, currentPassword);
+      if (account == null) return 'Le mot de passe actuel est incorrect.';
+    }
+    if (!await accounts.changeIdentifier(oldPhone, newPhone)) {
+      return 'Ce téléphone est déjà utilisé par un autre compte.';
+    }
+    if (account != null) {
+      await accounts.remember(
+        identifier: newPhone,
+        password: newPassword,
+        account: account,
+      );
+    }
+    await api.updateLocalProfile({
+      'user_name': fullName.trim(),
+      'user_phone': newPhone,
+    });
+    final remote = Get.find<RemoteDataController>();
+    remote.activeUserName.value = fullName.trim();
+    remote.activeUserPhone.value = newPhone;
+    return null;
+  }
+
+  Future<void> _openLocalShop() async {
+    isRegister.value = false;
     if (Get.isRegistered<OfflineSyncService>()) {
       Get.find<OfflineSyncService>().offline.value = false;
     }
-    Get.offAllNamed<void>(AppRoutes.home);
+    await _goHome();
   }
 
   Future<void> logout() async {
@@ -322,9 +397,12 @@ class AuthController extends GetxController {
     }
     await api.clearSession();
     api.selectMerchant('');
+    isRegister.value = false;
+    errorMessage.value = '';
     if (Get.isRegistered<RemoteDataController>()) {
       Get.find<RemoteDataController>().clearMemory();
     }
+    if (Get.isRegistered<ShopController>()) Get.find<ShopController>().clear();
     Get.offAllNamed<void>(AppRoutes.auth);
   }
 }

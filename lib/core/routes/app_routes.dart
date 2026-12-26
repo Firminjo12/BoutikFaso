@@ -1,11 +1,6 @@
 abstract final class AppRoutes {
   static const welcome = '/';
   static const auth = '/auth';
-  static const login = '/login';
-  static const register = '/register';
-  static const passwordRecovery = '/password-recovery';
-  static const shopSetup = '/shop-setup';
-  static const createMerchant = '/create-merchant';
   static const forgotPassword = '/forgot-password';
   static const offlineLogin = '/offline-login';
   static const home = '/dashboard';
@@ -35,4 +30,10 @@ abstract final class AppRoutes {
   static const repaymentConfirmation = '/debts/repayment/confirmation';
   static const saleConfirmation = '/sales/confirmation';
   static const saleReceipt = '/sales/receipt';
+  static const myShop = '/shop';
+  static const shopInfo = '/shop/create';
+  static const shopIdentity = '/shop/create/identity';
+  static const shopReview = '/shop/create/review';
+  static const shopSubmitted = '/shop/submitted';
+  static const shopValidated = '/shop/validated';
 }

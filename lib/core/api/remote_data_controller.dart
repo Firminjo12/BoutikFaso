@@ -86,7 +86,13 @@ class RemoteDataController extends GetxService {
     if (ApiClient.localOnlyMode) {
       final merchantId = await api.merchantId ?? '';
       activeMerchantId.value = merchantId;
-      activeMerchantName.value = await api.localMerchantName ?? 'Ma boutique';
+      final profile = await api.localProfile();
+      final shop = profile['merchant_name'] ?? '';
+      activeMerchantName.value = shop.isEmpty ? 'Ma boutique' : shop;
+      activeMerchantAddress.value = profile['merchant_address'] ?? '';
+      activeUserName.value = profile['user_name'] ?? '';
+      activeUserPhone.value = profile['user_phone'] ?? '';
+      activeRole.value = 'owner';
       if (merchantId.isNotEmpty) {
         final restored = await _restoreSnapshot();
         if (!restored) await _reapplyQueuedChanges(merchantId);
@@ -99,7 +105,12 @@ class RemoteDataController extends GetxService {
     try {
       final merchantId = await api.merchantId;
       if (merchantId == null || merchantId.isEmpty) {
-        throw StateError('Aucune boutique sélectionnée. Reconnectez-vous.');
+        // Compte sans boutique : seul le nom est utile à l’accueil.
+        final me = (await api.dio.get<Map<String, dynamic>>('/me')).data;
+        if (generation != _loadGeneration) return;
+        activeUserName.value = (me?['user']?['full_name'] ?? '').toString();
+        activeUserPhone.value = (me?['user']?['phone'] ?? '').toString();
+        return;
       }
       api.selectMerchant(merchantId);
       activeMerchantId.value = merchantId;
@@ -402,6 +413,22 @@ class RemoteDataController extends GetxService {
             products.categories.add(name);
           }
           categoryIds[name] = id;
+        case 'category.update':
+          final from = payload['old_name'].toString();
+          final to = payload['name'].toString();
+          final categoryId = categoryIds.remove(from) ?? payload['category_id'];
+          if (categoryId != null) categoryIds[to] = categoryId.toString();
+          if (products != null) {
+            final index = products.categories.indexOf(from);
+            if (index >= 0) products.categories[index] = to;
+            for (var i = 0; i < products.products.length; i++) {
+              if (products.products[i].category == from) {
+                products.products[i] = products.products[i].copyWith(
+                  category: to,
+                );
+              }
+            }
+          }
         case 'category.delete':
           final name = payload['name'].toString();
           products?.categories.remove(name);
@@ -440,6 +467,7 @@ class RemoteDataController extends GetxService {
               quantity: _int(payload['initial_quantity']),
               alertThreshold: _int(payload['stock_alert_threshold']),
               sku: payload['sku']?.toString() ?? '',
+              description: payload['description']?.toString() ?? '',
             ),
           );
         case 'product.update':
@@ -457,6 +485,7 @@ class RemoteDataController extends GetxService {
                   .firstOrNull
                   ?.key,
               sku: payload['sku']?.toString() ?? '',
+              description: payload['description']?.toString(),
               purchasePrice: _int(payload['purchase_price']),
               salePrice: _int(payload['sale_price']),
               alertThreshold: _int(payload['stock_alert_threshold']),
@@ -619,6 +648,7 @@ class RemoteDataController extends GetxService {
           );
       }
     }
+    await products?.restoreLocalImages();
   }
 
   Future<String> _queueCacheKey(String merchantId) async {

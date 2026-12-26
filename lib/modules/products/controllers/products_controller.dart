@@ -9,6 +9,7 @@ import '../../../core/api/remote_data_controller.dart';
 import '../../../core/api/offline_sync_service.dart';
 import '../../cashier/controllers/cart_controller.dart';
 import '../models/product.dart';
+import '../services/product_image_store.dart';
 
 enum ProductStatusFilter { all, available, low, outOfStock }
 
@@ -188,6 +189,7 @@ class ProductsController extends GetxController {
             'name': product.name,
             'category_id': categoryId,
             'sku': product.sku.isEmpty ? null : product.sku,
+            'description': product.description,
             'purchase_price': product.purchasePrice,
             'sale_price': product.salePrice,
             'stock_alert_threshold': product.alertThreshold,
@@ -197,6 +199,7 @@ class ProductsController extends GetxController {
           final index = products.indexWhere((item) => item.id == product.id);
           if (index >= 0) products[index] = product.copyWith(id: id);
           _pendingProductCreates.remove(product.id);
+          await _keepImageLocally(id, product, null);
           return id;
         }
         if (RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(product.id)) {
@@ -205,6 +208,7 @@ class ProductsController extends GetxController {
             'name': product.name,
             'category_id': categoryId,
             'sku': product.sku.isEmpty ? null : product.sku,
+            'description': product.description,
             'purchase_price': product.purchasePrice,
             'sale_price': product.salePrice,
             'stock_alert_threshold': product.alertThreshold,
@@ -218,6 +222,7 @@ class ProductsController extends GetxController {
               'note': 'Ajustement depuis la fiche produit',
             });
           }
+          await _keepImageLocally(product.id, product, previous);
           return product.id;
         }
       }
@@ -228,6 +233,48 @@ class ProductsController extends GetxController {
       Get.snackbar('Produit non synchronisé', e.toString());
       await remote.loadFromServer();
       return null;
+    }
+  }
+
+  static const _images = ProductImageStore();
+
+  /// Garde la photo sur l’appareil en attendant le serveur.
+  Future<void> _keepImageLocally(
+    String id,
+    Product product,
+    Product? previous,
+  ) async {
+    final bytes = product.imageBytes;
+    if (bytes != null) {
+      final kept = await _images.save(
+        id,
+        bytes,
+        product.imageFilename ?? 'photo.png',
+      );
+      if (!kept) {
+        Get.snackbar(
+          'Photo non gardée',
+          'L’image est trop lourde pour être conservée sur cet appareil.',
+        );
+      }
+    } else if (product.imagePath == null &&
+        (previous?.imageBytes != null || previous?.imagePath != null)) {
+      await _images.delete(id);
+    }
+  }
+
+  /// Remet les photos gardées sur l’appareil après un redémarrage.
+  Future<void> restoreLocalImages() async {
+    for (final product in products.toList()) {
+      if (product.imageBytes != null || product.imagePath != null) continue;
+      final image = await _images.read(product.id);
+      if (image == null) continue;
+      final index = products.indexWhere((item) => item.id == product.id);
+      if (index < 0) continue;
+      products[index] = products[index].copyWith(
+        imageBytes: image.bytes,
+        imageFilename: image.filename,
+      );
     }
   }
 
@@ -295,6 +342,7 @@ class ProductsController extends GetxController {
         await Get.find<OfflineSyncService>().enqueue('product.delete', {
           'product_id': id,
         });
+        await _images.delete(id);
         return;
       }
       Get.snackbar('Produit non supprimé', _detail(e));
@@ -375,6 +423,18 @@ class ProductsController extends GetxController {
   Future<void> _renameRemoteCategory(String oldName, String newName) async {
     final remote = Get.find<RemoteDataController>();
     final id = remote.categoryIds[oldName];
+    Future<void> enqueueRename() async {
+      remote.categoryIds.remove(oldName);
+      if (id != null) remote.categoryIds[newName] = id;
+      await Get.find<OfflineSyncService>().enqueue('category.update', {
+        'category_id': id,
+        'old_name': oldName,
+        'name': newName,
+      });
+    }
+
+    // Les catégories par défaut n’ont pas d’identifiant en mode local.
+    if (id == null && ApiClient.localOnlyMode) return enqueueRename();
     try {
       if (id == null) throw StateError('Catégorie introuvable sur le serveur.');
       await ApiClient.instance.dio.patch<void>(
@@ -384,6 +444,7 @@ class ProductsController extends GetxController {
       remote.categoryIds.remove(oldName);
       remote.categoryIds[newName] = id;
     } on DioException catch (e) {
+      if (e.response == null) return enqueueRename();
       Get.snackbar('Catégorie non modifiée', _detail(e));
       await remote.loadFromServer();
     } catch (e) {

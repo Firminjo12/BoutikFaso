@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -82,7 +84,7 @@ class ApiClient {
   static const _refreshKey = 'boutik_faso.refresh_token';
   static const _merchantKey = 'boutik_faso.active_merchant';
   static const _accountKey = 'boutik_faso.account_id';
-  static const _localMerchantNameKey = 'boutik_faso.local_merchant_name';
+  static const _localProfilePrefix = 'boutik_faso.local_profile.';
   static const _storage = FlutterSecureStorage();
   static final ApiClient instance = ApiClient._();
   final FlutterSecureStorage storage = _storage;
@@ -168,18 +170,49 @@ class ApiClient {
   Future<void> setAccountId(String id) =>
       storage.write(key: _accountKey, value: id);
 
-  Future<void> startLocalSession({required String merchantName}) async {
-    const merchantId = 'local-demo-merchant';
-    const accountId = 'local-demo-account';
+  /// Ouvre la session locale d’un compte de l’appareil. Chaque compte a ses
+  /// propres identifiants : ses données ne se mélangent pas aux autres.
+  Future<void> startLocalSession({
+    String accountId = 'local-demo-account',
+    String merchantId = 'local-demo-merchant',
+    String? merchantName,
+  }) async {
     await storage.write(key: _accessKey, value: 'local-demo-session');
     await storage.write(key: _merchantKey, value: merchantId);
     await storage.write(key: _accountKey, value: accountId);
-    await storage.write(key: _localMerchantNameKey, value: merchantName);
     _activeMerchantId = merchantId;
+    if (merchantName != null) {
+      await updateLocalProfile({'merchant_name': merchantName});
+    }
   }
 
-  Future<String?> get localMerchantName =>
-      storage.read(key: _localMerchantNameKey);
+  /// Profil du compte local : nom, téléphone, boutique et adresse.
+  Future<Map<String, String>> localProfile() async {
+    final account = await accountId;
+    if (account == null || account.isEmpty) return {};
+    final raw = await storage.read(key: '$_localProfilePrefix$account');
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      return (jsonDecode(raw) as Map).map(
+        (key, value) => MapEntry(key.toString(), value.toString()),
+      );
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> updateLocalProfile(Map<String, String> changes) async {
+    final account = await accountId;
+    if (account == null || account.isEmpty) return;
+    final profile = {...await localProfile(), ...changes};
+    await storage.write(
+      key: '$_localProfilePrefix$account',
+      value: jsonEncode(profile),
+    );
+  }
+
+  Future<String?> get localMerchantName async =>
+      (await localProfile())['merchant_name'];
 
   Future<void> clearSession() async {
     _activeMerchantId = null;
@@ -187,14 +220,16 @@ class ApiClient {
     await storage.delete(key: _refreshKey);
     await storage.delete(key: _merchantKey);
     await storage.delete(key: _accountKey);
-    await storage.delete(key: _localMerchantNameKey);
   }
 
   /// Rouvre la boutique d’un compte vérifié hors ligne. Sans jeton, le serveur
   /// demandera une connexion avant d’accepter les opérations en attente.
   Future<void> resumeOffline(OfflineAccount account) async {
     if (localOnlyMode) {
-      await startLocalSession(merchantName: account.merchantName);
+      await startLocalSession(
+        accountId: account.accountId,
+        merchantId: account.merchantId,
+      );
       return;
     }
     if (await accountId != account.accountId) await clearSession();

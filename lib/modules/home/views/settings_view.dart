@@ -9,7 +9,9 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/mockup_widgets.dart';
 import '../../auth/controllers/auth_controller.dart';
-import '../../cashier/controllers/cart_controller.dart';
+import '../../shop/controllers/shop_controller.dart';
+import '../../shop/models/shop_application.dart';
+import 'account_dialogs.dart';
 
 class SettingsView extends StatelessWidget {
   const SettingsView({super.key});
@@ -18,91 +20,94 @@ class SettingsView extends StatelessWidget {
   Widget build(BuildContext context) {
     final remote = Get.find<RemoteDataController>();
     final sync = Get.find<OfflineSyncService>();
+    final shop = Get.isRegistered<ShopController>()
+        ? Get.find<ShopController>()
+        : null;
     return AppShell(
       title: 'Paramètres',
       child: Obx(() {
         final merchant = remote.activeMerchantName.value;
         final owner = remote.activeUserName.value;
-        final phone = remote.activeUserPhone.value;
         final address = remote.activeMerchantAddress.value;
         final role = _roleLabel(remote.activeRole.value);
         final pending = sync.pendingCount.value;
         final lastSyncAt = sync.lastSyncAt.value;
         final error = sync.lastError.value;
+        final savedAt = sync.lastLocalSaveAt.value;
+        // Sans boutique, rien à présenter ni à gérer ici.
+        final hasShop = shop?.status.value != ShopStatus.none;
         final syncSubtitle = error.isNotEmpty
             ? 'Erreur de synchronisation'
             : sync.offline.value
             ? 'Hors ligne · ${formatNumber(pending)} en attente'
             : pending > 0
-            ? '$pending opération${pending > 1 ? 's' : ''} en attente'
+            ? 'En ligne · ${formatCount(pending, 'opération')} en attente'
             : lastSyncAt == null
-            ? 'Pas encore synchronisé'
-            : 'Dernière confirmation ${formatDateTime(lastSyncAt)}';
+            ? 'En ligne · Pas encore synchronisé'
+            : 'En ligne · Dernière confirmation ${_moment(lastSyncAt)}';
 
         return ListView(
           padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
           children: [
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(
-                      Icons.storefront_outlined,
-                      color: AppColors.primary,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      merchant.isEmpty ? 'Ma boutique' : merchant,
-                      style: Theme.of(context).textTheme.titleLarge
-                          ?.copyWith(color: AppColors.primaryDark),
-                    ),
-                    if (owner.isNotEmpty || role.isNotEmpty) ...[
+            if (hasShop) ...[
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(
+                        Icons.storefront_outlined,
+                        color: AppColors.primary,
+                      ),
                       const SizedBox(height: 12),
                       Text(
-                        [
-                          owner,
-                          role,
-                        ].where((part) => part.isNotEmpty).join(' · '),
-                        style: Theme.of(context).textTheme.bodyMedium,
+                        merchant.isEmpty ? 'Ma boutique' : merchant,
+                        style: Theme.of(context).textTheme.titleLarge
+                            ?.copyWith(color: AppColors.primaryDark),
                       ),
+                      if (owner.isNotEmpty || role.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          [
+                            owner,
+                            role,
+                          ].where((part) => part.isNotEmpty).join(' · '),
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ],
+                      if (address.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          address,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
                     ],
-                    if (address.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        address,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 16),
-            LinkCard(
-              icon: Icons.settings_outlined,
-              title: 'Ma boutique',
-              subtitle: 'Gérer ma boutique',
-              onTap: () => _comingSoon(
-                'Gérer ma boutique',
-                'La modification de la boutique sera branchée avec l’API.',
+              const SizedBox(height: 16),
+              LinkCard(
+                icon: Icons.settings_outlined,
+                title: 'Ma boutique',
+                subtitle: 'Gérer ma boutique',
+                onTap: shop == null || shop.status.value == null
+                    ? openShopDialog
+                    : () => Get.toNamed<void>(AppRoutes.myShop),
               ),
-            ),
+            ],
             LinkCard(
               icon: Icons.settings_outlined,
               title: 'Mon compte',
               subtitle: 'Gérer mon compte',
-              onTap: () => _showAccount(context, owner, phone, role),
+              onTap: openAccountDialog,
             ),
             LinkCard(
               icon: Icons.settings_outlined,
               title: 'Préférences',
               subtitle: 'Français · FCFA',
-              onTap: () => _comingSoon(
-                'Préférences',
-                'Langue : Français. Devise : FCFA. D’autres réglages arrivent bientôt.',
-              ),
+              onTap: openPreferencesDialog,
             ),
             LinkCard(
               icon: Icons.settings_outlined,
@@ -113,53 +118,18 @@ class SettingsView extends StatelessWidget {
             LinkCard(
               icon: Icons.settings_outlined,
               title: 'Sauvegarde',
-              subtitle: lastSyncAt == null
-                  ? 'Les données restent sur cet appareil'
-                  : 'Copie locale · dernière sync ${formatTime(lastSyncAt)}',
+              subtitle: savedAt == null
+                  ? 'Aucune copie locale pour l’instant'
+                  : 'Dernière copie locale : ${_moment(savedAt)}',
               onTap: () => Get.toNamed<void>(AppRoutes.sync),
             ),
-            const SizedBox(height: 10),
-            Card(
-              child: Column(
-                children: [
-                  ListTile(
-                    leading: const Icon(
-                      Icons.remove_shopping_cart_outlined,
-                      color: AppColors.muted,
-                    ),
-                    title: const Text('Vider le panier'),
-                    subtitle: const Text(
-                      'Supprime les articles en cours de vente.',
-                    ),
-                    onTap: () {
-                      Get.find<CartController>().clear();
-                      Get.snackbar(
-                        'Panier vidé',
-                        'Le panier en cours a été supprimé.',
-                      );
-                    },
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    leading: const Icon(Icons.logout, color: AppColors.error),
-                    title: const Text(
-                      'Se déconnecter',
-                      style: TextStyle(color: AppColors.error),
-                    ),
-                    subtitle: const Text(
-                      'Vous devrez vous reconnecter pour retrouver la boutique.',
-                    ),
-                    onTap: () => Get.find<AuthController>().logout(),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            const Text(
-              'Boutik Faso · Version de démonstration. '
-              'Les données sont synchronisées avec le serveur et conservées '
-              'sur cet appareil pour fonctionner hors ligne.',
-              style: TextStyle(color: AppColors.muted, fontSize: 12),
+            LinkCard(
+              icon: Icons.logout,
+              color: AppColors.error,
+              titleColor: AppColors.error,
+              title: 'Se déconnecter',
+              subtitle: 'Vous devrez vous reconnecter.',
+              onTap: () => Get.find<AuthController>().logout(),
             ),
           ],
         );
@@ -167,36 +137,12 @@ class SettingsView extends StatelessWidget {
     );
   }
 
-  void _comingSoon(String title, String message) {
-    Get.snackbar(title, message);
-  }
-
-  void _showAccount(
-    BuildContext context,
-    String name,
-    String phone,
-    String role,
-  ) {
-    Get.dialog<void>(
-      AlertDialog(
-        title: const Text('Mon compte'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _AccountRow(label: 'Nom', value: name.isEmpty ? '—' : name),
-            _AccountRow(label: 'Téléphone', value: phone.isEmpty ? '—' : phone),
-            _AccountRow(label: 'Rôle', value: role.isEmpty ? '—' : role),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Get.back<void>(),
-            child: const Text('Fermer'),
-          ),
-        ],
-      ),
-    );
+  /// Heure seule aujourd’hui, date et heure sinon.
+  static String _moment(DateTime date) {
+    final now = DateTime.now();
+    final today =
+        date.year == now.year && date.month == now.month && date.day == now.day;
+    return today ? formatTime(date) : formatDateTime(date);
   }
 
   String _roleLabel(String value) => switch (value) {
@@ -206,31 +152,4 @@ class SettingsView extends StatelessWidget {
     'stock_manager' => 'Gestionnaire de stock',
     _ => '',
   };
-}
-
-class _AccountRow extends StatelessWidget {
-  const _AccountRow({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 10),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 90,
-          child: Text(label, style: const TextStyle(color: AppColors.muted)),
-        ),
-        Expanded(
-          child: Text(
-            value,
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-        ),
-      ],
-    ),
-  );
 }

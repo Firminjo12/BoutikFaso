@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import '../../../core/navigation/app_navigation.dart';
 import '../../../core/routes/app_routes.dart';
 import '../../../core/widgets/mockup_widgets.dart';
+import '../../shop/controllers/shop_controller.dart';
 
 class MenuView extends StatelessWidget {
   const MenuView({super.key});
@@ -47,6 +48,18 @@ class MenuView extends StatelessWidget {
     ),
   ];
 
+  /// Clients, dépenses et rapports attendent la validation de la boutique.
+  static bool _open(String route) {
+    if (!Get.isRegistered<ShopController>()) return true;
+    final shop = Get.find<ShopController>();
+    if (shop.status.value == null || shop.salesOpen) return true;
+    return !const [
+      AppRoutes.clients,
+      AppRoutes.expenses,
+      AppRoutes.reports,
+    ].contains(route);
+  }
+
   @override
   Widget build(BuildContext context) => AppShell(
     title: 'Menu',
@@ -59,12 +72,13 @@ class MenuView extends StatelessWidget {
         ),
         const SizedBox(height: 16),
         for (final (icon, title, subtitle, route) in _items)
-          LinkCard(
-            icon: icon,
-            title: title,
-            subtitle: subtitle,
-            onTap: () => Get.toNamed<void>(route),
-          ),
+          if (_open(route))
+            LinkCard(
+              icon: icon,
+              title: title,
+              subtitle: subtitle,
+              onTap: () => Get.toNamed<void>(route),
+            ),
       ],
     ),
   );

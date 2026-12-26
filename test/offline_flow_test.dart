@@ -21,6 +21,8 @@ import 'package:boutik_faso/modules/products/models/product.dart';
 import 'package:boutik_faso/modules/sales/controllers/sales_controller.dart';
 import 'package:boutik_faso/modules/shared/bindings/app_data_binding.dart';
 
+import 'shop_test_helpers.dart';
+
 const _rice = Product(
   id: '11111111-1111-4111-8111-111111111111',
   name: 'Riz local · 5 kg',
@@ -191,8 +193,35 @@ void main() {
     Get.back<void>();
     await tester.pumpAndSettle();
 
+    // Un compte jamais créé ne peut pas se connecter.
     await fill('+226 70 12 34 56', 'Boutique2026!');
-    await press('Se connecter', () => Get.currentRoute == AppRoutes.home);
+    await press('Se connecter', () => auth.errorMessage.value.isNotEmpty);
+    expect(Get.currentRoute, AppRoutes.auth);
+
+    Future<void> register(String name, String phone, String shop) async {
+      await _tap(tester, 'Créer un compte');
+      final fields = find.byType(TextFormField);
+      await tester.enterText(fields.at(0), name);
+      await tester.enterText(fields.at(1), phone);
+      await tester.enterText(fields.at(2), 'Boutique2026!');
+      await tester.pumpAndSettle();
+      await press('Créer mon compte', () => Get.currentRoute == AppRoutes.home);
+      expect(find.text('Créer ma boutique'), findsOneWidget);
+      await openValidatedShop(tester, shop);
+    }
+
+    Future<void> logout() async {
+      // L’appel au serveur attend des minuteries : faire avancer le temps.
+      final done = auth.logout();
+      await tester.pumpAndSettle(const Duration(seconds: 1));
+      await done;
+      await tester.pumpAndSettle();
+    }
+
+    await register('Issa Ouédraogo', '+226 70 12 34 56', 'Wend Panga');
+    final remote = Get.find<RemoteDataController>();
+    expect(remote.activeMerchantName.value, 'Wend Panga');
+    expect(remote.activeUserName.value, 'Issa Ouédraogo');
     expect(_sync.offline.value, isFalse);
     Get.find<ProductsController>().saveProduct(_rice);
     await tester.pumpAndSettle();
@@ -200,12 +229,24 @@ void main() {
     expect(stored.values.join(), isNot(contains('Boutique2026!')));
 
     // La déconnexion vide l’écran, pas l’appareil.
-    // L’appel au serveur attend des minuteries : faire avancer le temps.
-    final logout = auth.logout();
-    await tester.pumpAndSettle(const Duration(seconds: 1));
-    await logout;
-    await tester.pumpAndSettle();
+    await logout();
     expect(Get.find<ProductsController>().products, isEmpty);
+
+    // Un deuxième compte a sa propre boutique, vide.
+    await register('Awa Traoré', '70 00 00 01', 'Chez Awa');
+    expect(Get.find<ProductsController>().products, isEmpty);
+    expect(remote.activeMerchantName.value, 'Chez Awa');
+    await logout();
+    expect(find.text('Se connecter'), findsOneWidget);
+
+    // Mauvais mot de passe : refusé, même sans serveur.
+    await fill('70123456', 'mauvais-mot');
+    await press('Se connecter', () => auth.errorMessage.value.isNotEmpty);
+    expect(Get.currentRoute, AppRoutes.auth);
+    await fill('70123456', 'Boutique2026!');
+    await press('Se connecter', () => Get.currentRoute == AppRoutes.home);
+    expect(Get.find<ProductsController>().products.single.name, _rice.name);
+    await logout();
 
     Get.toNamed<void>(AppRoutes.offlineLogin);
     await tester.pumpAndSettle();

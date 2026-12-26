@@ -179,11 +179,13 @@ class _AuthPasswordFieldState extends State<AuthPasswordField> {
               children: [
                 Icon(icon, color: AppColors.primary, size: 24),
                 const SizedBox(width: 12),
-                Text(
-                  label,
-                  style: const TextStyle(
-                    color: AppColors.primary,
-                    fontSize: 14,
+                Flexible(
+                  child: Text(
+                    label,
+                    style: const TextStyle(
+                      color: AppColors.primary,
+                      fontSize: 14,
+                    ),
                   ),
                 ),
               ],

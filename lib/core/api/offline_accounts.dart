@@ -5,6 +5,8 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'pbkdf2_native.dart' if (dart.library.js_interop) 'pbkdf2_web.dart';
+
 /// Compte déjà activé sur l’appareil, utilisable sans Internet.
 typedef OfflineAccount = ({
   String accountId,
@@ -27,10 +29,14 @@ class OfflineAccounts {
   @visibleForTesting
   static bool computeInline = false;
 
-  static Future<String> _hash(String password, String salt, int iterations) =>
-      computeInline
-      ? Future.value(_derive((password, salt, iterations)))
-      : compute(_derive, (password, salt, iterations));
+  static Future<String> _hash(String password, String salt, int iterations) {
+    if (computeInline) {
+      return Future.value(_derive((password, salt, iterations)));
+    }
+    // Navigateur : WebCrypto, sinon la page reste figée pendant le calcul.
+    return nativePbkdf2(password, salt, iterations) ??
+        compute(_derive, (password, salt, iterations));
+  }
 
   Future<void> remember({
     required String identifier,
@@ -70,6 +76,38 @@ class OfflineAccounts {
   }
 
   Future<bool> get isEmpty async => (await _read()).isEmpty;
+
+  /// Un compte utilise déjà cet identifiant sur l’appareil.
+  Future<bool> exists(String identifier) async =>
+      (await _read()).containsKey(_normalize(identifier));
+
+  /// Déplace le compte vers un nouvel identifiant (nouveau téléphone).
+  /// Renvoie `false` si l’identifiant appartient déjà à un autre compte.
+  Future<bool> changeIdentifier(String from, String to) async {
+    final accounts = await _read();
+    final source = _normalize(from);
+    final target = _normalize(to);
+    if (source == target) return true;
+    if (accounts.containsKey(target)) return false;
+    final record = accounts.remove(source);
+    if (record == null) return false;
+    accounts[target] = record;
+    await _write(accounts);
+    return true;
+  }
+
+  /// Met à jour le nom de boutique enregistré pour ce compte.
+  Future<void> renameMerchant(String accountId, String merchantName) async {
+    final accounts = await _read();
+    var changed = false;
+    for (final record in accounts.values) {
+      if (record is Map && record['account_id'] == accountId) {
+        record['merchant_name'] = merchantName;
+        changed = true;
+      }
+    }
+    if (changed) await _write(accounts);
+  }
 
   /// Nom de boutique enregistré pour cet identifiant.
   Future<String?> merchantName(String identifier) async {

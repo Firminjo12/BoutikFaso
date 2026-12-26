@@ -8,6 +8,11 @@ import '../api/offline_sync_service.dart';
 import '../api/api_client.dart';
 import '../../modules/products/controllers/products_controller.dart';
 import '../../modules/notifications/controllers/notifications_controller.dart';
+import '../../modules/auth/controllers/auth_controller.dart';
+import '../../modules/home/views/account_dialogs.dart';
+import '../../modules/shop/controllers/shop_controller.dart';
+import '../../modules/shop/models/shop_application.dart';
+import '../../modules/shop/widgets/shop_widgets.dart';
 import 'navigation_item.dart';
 
 class AppShell extends StatelessWidget {
@@ -15,11 +20,15 @@ class AppShell extends StatelessWidget {
     required this.title,
     required this.child,
     this.mobileTab,
+    this.showBack = true,
     super.key,
   });
 
   final String title;
   final Widget child;
+
+  /// `false` : écran d’aboutissement sans flèche de retour.
+  final bool showBack;
 
   /// Onglet mobile à surligner quand la route ne suffit pas à le déduire.
   final String? mobileTab;
@@ -48,10 +57,48 @@ class AppShell extends StatelessWidget {
     NavigationItem('Menu', Icons.menu_rounded, '/menu'),
   ];
 
+  /// Entrées ouvertes par l’état de la boutique : sans boutique, l’accueil
+  /// et les paramètres ; en vérification, le catalogue en plus ; validée,
+  /// tout.
+  static List<NavigationItem> _allowed(
+    List<NavigationItem> items,
+    ShopStatus? status,
+  ) => switch (status) {
+    null || ShopStatus.validated => items,
+    ShopStatus.none =>
+      items
+          .where(
+            (item) =>
+                item.route == AppRoutes.home ||
+                item.route == AppRoutes.settings,
+          )
+          .toList(),
+    _ =>
+      items
+          .where(
+            (item) => const [
+              AppRoutes.home,
+              AppRoutes.products,
+              AppRoutes.stock,
+              AppRoutes.settings,
+              AppRoutes.menu,
+            ].contains(item.route),
+          )
+          .toList(),
+  };
+
   @override
   Widget build(BuildContext context) {
+    if (!Get.isRegistered<ShopController>()) return _build(context, null);
+    final shop = Get.find<ShopController>();
+    return Obx(() => _build(context, shop.status.value));
+  }
+
+  Widget _build(BuildContext context, ShopStatus? status) {
     final isWide = MediaQuery.sizeOf(context).width >= 900;
     final currentRoute = Get.currentRoute;
+    final desktopItems = _allowed(_desktopItems, status);
+    final mobileItems = _allowed(_mobileItems, status);
 
     if (isWide) {
       return Scaffold(
@@ -59,14 +106,14 @@ class AppShell extends StatelessWidget {
           child: Row(
             children: [
               _DesktopNavigation(
-                items: _desktopItems,
+                items: desktopItems,
                 currentRoute: currentRoute,
               ),
               const VerticalDivider(width: 1),
               Expanded(
                 child: Column(
                   children: [
-                    const _DesktopHeader(),
+                    _DesktopHeader(status: status),
                     const Divider(height: 1),
                     if (!_desktopItems.any(
                       (item) => item.route == currentRoute,
@@ -82,56 +129,74 @@ class AppShell extends StatelessWidget {
       );
     }
 
-    final selectedIndex = _mobileItems.indexWhere(
-      (item) => item.route == (mobileTab ?? currentRoute),
-    );
-    final selectedMobileIndex = selectedIndex >= 0
-        ? selectedIndex
+    final tab = mobileTab ?? currentRoute;
+    final tabRoute = mobileItems.any((item) => item.route == tab)
+        ? tab
         : switch (currentRoute) {
             AppRoutes.products ||
             AppRoutes.productDetails ||
             AppRoutes.productForm ||
             AppRoutes.productSaved ||
-            AppRoutes.stockMovement => 1,
+            AppRoutes.stockMovement => AppRoutes.stock,
             AppRoutes.sales ||
             AppRoutes.basket ||
             AppRoutes.payment ||
             AppRoutes.creditClient ||
             AppRoutes.creditSale ||
             AppRoutes.saleConfirmation ||
-            AppRoutes.saleReceipt => 2,
-            AppRoutes.debts => 3,
+            AppRoutes.saleReceipt => AppRoutes.sales,
+            AppRoutes.debts ||
             AppRoutes.debtDetail ||
             AppRoutes.repayment ||
-            AppRoutes.repaymentConfirmation => 3,
-            AppRoutes.home => 0,
-            _ => 4,
+            AppRoutes.repaymentConfirmation => AppRoutes.debts,
+            AppRoutes.home => AppRoutes.home,
+            _ => AppRoutes.menu,
           };
+    final selectedMobileIndex = mobileItems.indexWhere(
+      (item) => item.route == tabRoute,
+    );
+    // Accueil d’une boutique pas encore validée : logo, pas de retour.
+    final shopHome =
+        currentRoute == AppRoutes.home &&
+        status != null &&
+        status != ShopStatus.validated;
 
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
-        leading: IconButton(
-          tooltip: 'Retour',
-          onPressed: () {
-            if (Get.key.currentState?.canPop() ?? false) {
-              Get.back<void>();
-            } else if (currentRoute != AppRoutes.home) {
-              Get.offAllNamed<void>(AppRoutes.home);
-            } else {
-              Get.offAllNamed<void>(AppRoutes.menu);
-            }
-          },
-          icon: const Icon(Icons.arrow_back),
-        ),
+        leading: shopHome
+            ? const Icon(Icons.storefront_outlined)
+            : showBack
+            ? IconButton(
+                tooltip: 'Retour',
+                onPressed: () {
+                  if (Get.key.currentState?.canPop() ?? false) {
+                    Get.back<void>();
+                  } else if (currentRoute != AppRoutes.home) {
+                    Get.offAllNamed<void>(AppRoutes.home);
+                  } else {
+                    Get.offAllNamed<void>(AppRoutes.menu);
+                  }
+                },
+                icon: const Icon(Icons.arrow_back),
+              )
+            : null,
+        titleSpacing: shopHome || showBack ? null : 20,
         title: Text(title),
-        actions: const [_NotificationBell(), SizedBox(width: 12)],
+        actions: [
+          if (showBack || shopHome) const _NotificationBell(),
+          if (status == ShopStatus.none) const _AccountMenu(),
+          const SizedBox(width: 12),
+        ],
       ),
       body: child,
-      bottomNavigationBar: _MobileNavigation(
-        items: _mobileItems,
-        selectedIndex: selectedMobileIndex,
-      ),
+      // Sans boutique, une seule chose à faire : la créer. Pas de barre.
+      bottomNavigationBar: status == ShopStatus.none
+          ? null
+          : _MobileNavigation(
+              items: mobileItems,
+              selectedIndex: selectedMobileIndex,
+            ),
     );
   }
 }
@@ -274,6 +339,30 @@ class _NotificationBell extends StatelessWidget {
   }
 }
 
+/// Sans boutique, sur mobile : compte, préférences et déconnexion.
+class _AccountMenu extends StatelessWidget {
+  const _AccountMenu();
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<String>(
+    tooltip: 'Mon compte',
+    icon: const Icon(Icons.account_circle_outlined),
+    onSelected: (value) => switch (value) {
+      'account' => openAccountDialog(),
+      'preferences' => openPreferencesDialog(),
+      _ => Get.find<AuthController>().logout(),
+    },
+    itemBuilder: (context) => const [
+      PopupMenuItem(value: 'account', child: Text('Mon compte')),
+      PopupMenuItem(value: 'preferences', child: Text('Préférences')),
+      PopupMenuItem(
+        value: 'logout',
+        child: Text('Se déconnecter', style: TextStyle(color: AppColors.error)),
+      ),
+    ],
+  );
+}
+
 class _DesktopNavigation extends StatelessWidget {
   const _DesktopNavigation({required this.items, required this.currentRoute});
 
@@ -300,7 +389,8 @@ class _DesktopNavigation extends StatelessWidget {
                   currentRoute.startsWith('${item.route}/'),
               onTap: () => _navigate(item),
             ),
-          const _StoreName(),
+          // Sans boutique, pas de nom à afficher.
+          if (items.length > 2) const _StoreName(),
         ],
       ),
     );
@@ -308,7 +398,9 @@ class _DesktopNavigation extends StatelessWidget {
 }
 
 class _DesktopHeader extends StatelessWidget {
-  const _DesktopHeader();
+  const _DesktopHeader({required this.status});
+
+  final ShopStatus? status;
 
   @override
   Widget build(BuildContext context) {
@@ -316,17 +408,44 @@ class _DesktopHeader extends StatelessWidget {
       height: 79,
       color: AppColors.surface,
       padding: const EdgeInsets.only(left: 18, right: 24),
-      child: const Row(
+      child: Row(
         children: [
-          SizedBox(width: 290, child: _ShopSearch()),
-          _SyncIndicator(),
-          SizedBox(width: 10),
-          IconTheme(
+          SizedBox(
+            width: 290,
+            child: status == ShopStatus.none ? null : const _ShopSearch(),
+          ),
+          if (status == null || status == ShopStatus.validated)
+            const _SyncIndicator()
+          else
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: switch (status) {
+                  ShopStatus.none => const Text(
+                    'Aucune boutique',
+                    style: TextStyle(
+                      color: AppColors.muted,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  ShopStatus.rejected => const ShopStatusPill.rejected(),
+                  _ => const ShopStatusPill(
+                    label: 'En vérification',
+                    icon: null,
+                    background: AppColors.warningTint,
+                    foreground: AppColors.warningText,
+                  ),
+                },
+              ),
+            ),
+          const SizedBox(width: 10),
+          const IconTheme(
             data: IconThemeData(color: AppColors.primary, size: 24),
             child: _NotificationBell(),
           ),
-          SizedBox(width: 18),
-          Flexible(child: _MerchantMenu()),
+          const SizedBox(width: 18),
+          const Flexible(child: _MerchantMenu()),
         ],
       ),
     );

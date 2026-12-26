@@ -23,6 +23,9 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
   final conflicts = 0.obs;
   final syncing = false.obs;
   final lastSyncAt = Rxn<DateTime>();
+
+  /// Dernière écriture des opérations sur l’appareil (copie locale).
+  final lastLocalSaveAt = Rxn<DateTime>();
   final lastError = ''.obs;
   final ApiClient _api = ApiClient.instance;
   Timer? _retryTimer;
@@ -72,6 +75,9 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
   Future<String> _lastSyncKey(String merchant) async =>
       'boutik_faso.sync.last.${await _scopeKey(merchant)}';
 
+  Future<String> _localSaveKey(String merchant) async =>
+      'boutik_faso.sync.saved.${await _scopeKey(merchant)}';
+
   Future<void> _saveLastSync(String merchant) async {
     final now = DateTime.now();
     lastSyncAt.value = now;
@@ -104,6 +110,9 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
       confirmedOperations.clear();
       lastSyncAt.value = DateTime.tryParse(
         await _api.storage.read(key: await _lastSyncKey(merchant)) ?? '',
+      );
+      lastLocalSaveAt.value = DateTime.tryParse(
+        await _api.storage.read(key: await _localSaveKey(merchant)) ?? '',
       );
     } catch (_) {
       // La session peut ne pas être initialisée au démarrage du service.
@@ -161,6 +170,12 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
     await _api.storage.write(
       key: await _queueKey(merchant),
       value: jsonEncode(queue),
+    );
+    final now = DateTime.now();
+    lastLocalSaveAt.value = now;
+    await _api.storage.write(
+      key: await _localSaveKey(merchant),
+      value: now.toIso8601String(),
     );
     _publishQueue(queue);
   }

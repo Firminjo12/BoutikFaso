@@ -189,6 +189,49 @@ void main() {
       },
     );
 
+    test(
+      'catégorie renommée, description et photo survivent au redémarrage',
+      () async {
+        final products = Get.find<ProductsController>();
+        products.saveProduct(
+          product().copyWith(
+            description: 'Sac de 5 kg',
+            imageBytes: Uint8List.fromList([1, 2, 3]),
+            imageFilename: 'riz.png',
+          ),
+        );
+        await settle();
+        expect(products.renameCategory('Vivres', 'Alimentation'), isTrue);
+        expect(products.renameCategory('Hygiène', 'Soins'), isTrue);
+        await settle();
+
+        for (final restart in [false, true]) {
+          if (restart) startApp();
+          await reload();
+          final controller = Get.find<ProductsController>();
+          final rice = controller.products.single;
+          expect(controller.categories, ['Alimentation', 'Soins', 'Boissons']);
+          expect(rice.category, 'Alimentation');
+          expect(rice.description, 'Sac de 5 kg');
+          expect(rice.imageBytes, [1, 2, 3]);
+          expect(rice.imageFilename, 'riz.png');
+        }
+
+        // La photo retirée ne revient pas.
+        final controller = Get.find<ProductsController>();
+        controller.saveProduct(
+          controller.products.single.copyWith(clearImage: true),
+        );
+        await settle();
+        startApp();
+        await reload();
+        expect(
+          Get.find<ProductsController>().products.single.imageBytes,
+          isNull,
+        );
+      },
+    );
+
     test('supprimer une dépense en cours de création la supprime', () async {
       final expenses = Get.find<ExpensesController>();
       expenses.addExpense(
