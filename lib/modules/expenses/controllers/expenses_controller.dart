@@ -137,11 +137,7 @@ class ExpensesController extends GetxController {
         }
         return id;
       }
-      final data = e.response?.data;
-      Get.snackbar(
-        'Dépense non enregistrée',
-        data is Map ? '${data['detail']}' : e.message ?? 'Erreur serveur.',
-      );
+      Get.snackbar('Dépense non enregistrée', ApiClient.messageOf(e));
       await Get.find<RemoteDataController>().loadFromServer();
       return null;
     }
@@ -164,11 +160,7 @@ class ExpensesController extends GetxController {
         });
         return;
       }
-      final data = e.response?.data;
-      Get.snackbar(
-        'Dépense non annulée',
-        data is Map ? '${data['detail']}' : e.message ?? 'Erreur serveur.',
-      );
+      Get.snackbar('Dépense non annulée', ApiClient.messageOf(e));
       await Get.find<RemoteDataController>().loadFromServer();
     }
   }

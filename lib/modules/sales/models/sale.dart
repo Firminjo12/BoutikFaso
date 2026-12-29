@@ -44,8 +44,15 @@ class Sale {
     this.note = '',
     this.discount = 0,
     this.pending = false,
+    this.id,
+    this.voided = false,
   });
 
+  /// Identifiant du serveur, absent d’une vente faite hors ligne.
+  final String? id;
+
+  /// Vente annulée : gardée dans l’historique, mais plus comptée.
+  final bool voided;
   final String receiptNumber;
   final DateTime date;
   final PaymentMethod paymentMethod;
@@ -64,7 +71,9 @@ class Sale {
   final String note;
   int? get changeDue => amountReceived == null ? null : amountReceived! - total;
 
-  Sale copyWith({int? amountReceived, bool? pending}) => Sale(
+  Sale copyWith({int? amountReceived, bool? pending, bool? voided}) => Sale(
+    id: id,
+    voided: voided ?? this.voided,
     receiptNumber: receiptNumber,
     date: date,
     paymentMethod: paymentMethod,

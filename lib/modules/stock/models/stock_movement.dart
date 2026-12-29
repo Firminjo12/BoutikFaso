@@ -3,7 +3,12 @@ import '../../../core/utils/formatters.dart';
 enum StockMovementType {
   entry('Entrée'),
   exit('Sortie'),
-  loss('Perte');
+  loss('Perte'),
+
+  /// Retour en stock d’une vente annulée, créé par le serveur.
+  reversal('Annulation');
+
+  bool get adds => this == entry || this == reversal;
 
   const StockMovementType(this.label);
 
@@ -31,7 +36,7 @@ class StockMovement {
 
   /// Par exemple `+20 unités`.
   String get signedQuantity =>
-      '${type == StockMovementType.entry ? '+' : '−'}${formatCount(quantity, 'unité')}';
+      '${type.adds ? '+' : '−'}${formatCount(quantity, 'unité')}';
 
   /// Par exemple `21 nov. · Réapprovisionnement`.
   String get summary =>

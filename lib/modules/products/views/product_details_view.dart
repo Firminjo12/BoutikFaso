@@ -8,6 +8,7 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/mockup_widgets.dart';
 import '../../stock/controllers/stock_controller.dart';
 import '../../stock/models/stock_movement.dart';
+import '../../shop/shop_access.dart';
 import '../controllers/products_controller.dart';
 import '../models/product.dart';
 import '../widgets/product_image.dart';
@@ -35,6 +36,8 @@ class _ProductDetailsViewState extends State<ProductDetailsView> {
         final movements = stock.movements
             .where((movement) => movement.productId == product.id)
             .toList();
+        // Le serveur n’envoie pas le prix d’achat au caissier.
+        final showsCost = ShopAccess.opens(AppRoutes.productForm);
         final margin = product.salePrice - product.purchasePrice;
         return ListView(
           padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
@@ -43,7 +46,9 @@ class _ProductDetailsViewState extends State<ProductDetailsView> {
             const SizedBox(height: 16),
             LayoutBuilder(
               builder: (context, constraints) {
-                final columns = constraints.maxWidth < 620 ? 2 : 4;
+                final columns = constraints.maxWidth < 620 || !showsCost
+                    ? 2
+                    : 4;
                 final width =
                     (constraints.maxWidth - 12 * (columns - 1)) / columns;
                 return Wrap(
@@ -51,15 +56,18 @@ class _ProductDetailsViewState extends State<ProductDetailsView> {
                   runSpacing: 16,
                   children: [
                     for (final card in [
-                      StatCard(
-                        label: 'Prix d’achat',
-                        value: formatFcfa(product.purchasePrice),
-                        note: 'Par unité',
-                      ),
+                      if (showsCost)
+                        StatCard(
+                          label: 'Prix d’achat',
+                          value: formatFcfa(product.purchasePrice),
+                          note: 'Par unité',
+                        ),
                       StatCard(
                         label: 'Prix de vente',
                         value: formatFcfa(product.salePrice),
-                        note: 'Marge unitaire : ${formatNumber(margin)}',
+                        note: showsCost
+                            ? 'Marge unitaire : ${formatNumber(margin)}'
+                            : 'Par unité',
                       ),
                       StatCard(
                         label: 'Stock disponible',
@@ -67,12 +75,13 @@ class _ProductDetailsViewState extends State<ProductDetailsView> {
                             '${formatNumber(product.quantity)} unité${product.quantity > 1 ? 's' : ''}',
                         note: 'Seuil d’alerte : ${product.alertThreshold}',
                       ),
-                      StatCard(
-                        label: 'Bénéfice unitaire',
-                        value: formatFcfa(margin),
-                        note: 'Estimation hors frais',
-                        negative: margin < 0,
-                      ),
+                      if (showsCost)
+                        StatCard(
+                          label: 'Bénéfice unitaire',
+                          value: formatFcfa(margin),
+                          note: 'Estimation hors frais',
+                          negative: margin < 0,
+                        ),
                     ])
                       SizedBox(width: width, child: card),
                   ],
@@ -80,46 +89,49 @@ class _ProductDetailsViewState extends State<ProductDetailsView> {
               },
             ),
             const SizedBox(height: 16),
-            FilledButton(
-              onPressed: () =>
-                  _recordMovement(product, StockMovementType.entry),
-              child: const Text('Ajouter du stock'),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => editProduct(product),
-                    child: const Text('Modifier'),
+            // Le caissier consulte seulement.
+            if (ShopAccess.opens(AppRoutes.stockMovement)) ...[
+              FilledButton(
+                onPressed: () =>
+                    _recordMovement(product, StockMovementType.entry),
+                child: const Text('Ajouter du stock'),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => editProduct(product),
+                      child: const Text('Modifier'),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () =>
-                        _recordMovement(product, StockMovementType.exit),
-                    child: const Text('Retirer du stock', maxLines: 1),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () =>
+                          _recordMovement(product, StockMovementType.exit),
+                      child: const Text('Retirer du stock', maxLines: 1),
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'Historique des mouvements',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 16),
-            if (movements.isEmpty)
-              const Text('Aucun mouvement enregistré pour ce produit.')
-            else
-              for (final movement in movements.take(8))
-                InfoTile(
-                  icon: Icons.inventory_2_outlined,
-                  title: movement.type.label,
-                  subtitle: movement.summary,
-                  trailing: movement.signedQuantity,
-                ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Historique des mouvements',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 16),
+              if (movements.isEmpty)
+                const Text('Aucun mouvement enregistré pour ce produit.')
+              else
+                for (final movement in movements.take(8))
+                  InfoTile(
+                    icon: Icons.inventory_2_outlined,
+                    title: movement.type.label,
+                    subtitle: movement.summary,
+                    trailing: movement.signedQuantity,
+                  ),
+            ],
           ],
         );
       }),

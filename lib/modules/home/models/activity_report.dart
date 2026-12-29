@@ -23,7 +23,7 @@ class ActivityReport {
     required Iterable<Expense> expenses,
     required this.days,
     DateTime? now,
-  }) : _allSales = sales.toList(),
+  }) : _allSales = sales.where((sale) => !sale.voided).toList(),
        end = now ?? DateTime.now() {
     this.sales = _between(_allSales, start, _dayAfter(end));
     this.expenses = [

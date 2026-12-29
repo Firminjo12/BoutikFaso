@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../core/api/api_client.dart';
 import '../../../core/routes/app_routes.dart';
 import '../../../core/theme/app_theme.dart';
 import '../controllers/shop_controller.dart';
@@ -484,6 +485,8 @@ class DemoDecisionLinks extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // La vraie décision vient de l’administration.
+    if (!ApiClient.localOnlyMode) return const SizedBox.shrink();
     final shop = Get.find<ShopController>();
     const style = TextStyle(
       color: AppColors.muted,

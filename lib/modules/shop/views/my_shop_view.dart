@@ -9,6 +9,7 @@ import '../../../core/utils/formatters.dart';
 import '../../home/views/account_dialogs.dart';
 import '../controllers/shop_controller.dart';
 import '../models/shop_application.dart';
+import '../shop_access.dart';
 import '../widgets/shop_widgets.dart';
 
 /// Paramètres › Ma boutique : coordonnées et état de la vérification.
@@ -92,7 +93,7 @@ class MyShopView extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 20),
-            ..._actions(shop, status),
+            if (ShopAccess.opens(AppRoutes.shopInfo)) ..._actions(shop, status),
           ],
         );
       }),

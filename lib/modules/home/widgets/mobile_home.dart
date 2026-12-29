@@ -6,6 +6,7 @@ import '../../../core/routes/app_routes.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/mockup_widgets.dart';
 import '../../sales/models/sale.dart';
+import '../../shop/shop_access.dart';
 import '../controllers/home_controller.dart';
 import 'charts.dart';
 
@@ -21,6 +22,8 @@ class MobileHome extends GetView<HomeController> {
     final remote = controller.remoteData;
     final today = controller.report(1);
     final indebted = controller.clientsController.clientsWithDebt;
+    final sells = ShopAccess.opens(AppRoutes.sales);
+    final manages = ShopAccess.opens(AppRoutes.reports);
     final recent = controller.latestSales.take(5).toList();
     return MobileColumn(
       children: [
@@ -49,34 +52,47 @@ class MobileHome extends GetView<HomeController> {
           columns: 2,
           gap: 16,
           children: [
-            StatCard(
-              label: 'Ventes du jour',
-              value: formatFcfa(today.revenue),
-              note: formatCount(today.sales.length, 'vente'),
-            ),
-            StatCard(
-              label: 'Dépenses du jour',
-              value: formatFcfa(controller.expensesController.todayTotal),
-              note: _categories(today.expenses.map((item) => item.category)),
-            ),
-            StatCard(
-              label: 'Argent en caisse',
-              value: formatFcfa(controller.cashToday),
-              note: 'Espèces disponibles',
-            ),
-            StatCard(
-              label: 'Dettes clients',
-              value: formatFcfa(controller.clientsController.totalOutstanding),
-              note:
-                  '${formatCount(indebted, 'client')} concerné${indebted > 1 ? 's' : ''}',
-            ),
+            if (sells)
+              StatCard(
+                label: 'Ventes du jour',
+                value: formatFcfa(today.revenue),
+                note: formatCount(today.sales.length, 'vente'),
+              ),
+            if (manages)
+              StatCard(
+                label: 'Dépenses du jour',
+                value: formatFcfa(controller.expensesController.todayTotal),
+                note: _categories(today.expenses.map((item) => item.category)),
+              ),
+            // Le montant déduit les dépenses, que le caissier ne reçoit pas.
+            if (manages)
+              StatCard(
+                label: 'Argent en caisse',
+                value: formatFcfa(controller.cashToday),
+                note: 'Espèces disponibles',
+              ),
+            if (sells)
+              StatCard(
+                label: 'Dettes clients',
+                value: formatFcfa(
+                  controller.clientsController.totalOutstanding,
+                ),
+                note:
+                    '${formatCount(indebted, 'client')} concerné${indebted > 1 ? 's' : ''}',
+              ),
           ],
         ),
         gap,
-        FilledButton(
-          onPressed: () => Get.toNamed<void>(AppRoutes.sales),
-          child: const Text('Nouvelle vente'),
-        ),
+        if (sells)
+          FilledButton(
+            onPressed: () => Get.toNamed<void>(AppRoutes.sales),
+            child: const Text('Nouvelle vente'),
+          )
+        else
+          FilledButton(
+            onPressed: () => Get.toNamed<void>(AppRoutes.stock),
+            child: const Text('Gérer le stock'),
+          ),
         gap,
         Row(
           children: [
@@ -86,21 +102,25 @@ class MobileHome extends GetView<HomeController> {
                 child: const Text('Produits'),
               ),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: OutlinedButton(
-                onPressed: () => Get.toNamed<void>(AppRoutes.reports),
-                child: const Text('Rapports'),
+            if (manages) ...[
+              const SizedBox(width: 12),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => Get.toNamed<void>(AppRoutes.reports),
+                  child: const Text('Rapports'),
+                ),
               ),
-            ),
+            ],
           ],
         ),
-        gap,
-        Text('Activité récente', style: text.titleLarge),
-        gap,
-        if (recent.isEmpty)
-          Text('Aucune vente pour le moment.', style: text.bodyMedium),
-        for (final sale in recent) SaleTile(sale),
+        if (sells) ...[
+          gap,
+          Text('Activité récente', style: text.titleLarge),
+          gap,
+          if (recent.isEmpty)
+            Text('Aucune vente pour le moment.', style: text.bodyMedium),
+          for (final sale in recent) SaleTile(sale),
+        ],
       ],
     );
   });
@@ -124,6 +144,7 @@ class SaleTile extends StatelessWidget {
     icon: Icons.receipt_long_outlined,
     title: 'Vente #${sale.receiptNumber}',
     subtitle: [
+      if (sale.voided) 'Annulée',
       sale.clientName ?? 'Comptoir',
       sale.paymentMethod.label,
       DateUtils.isSameDay(sale.date, DateTime.now())

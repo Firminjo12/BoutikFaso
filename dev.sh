@@ -4,7 +4,38 @@ set -Eeuo pipefail
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 FRONTEND_DIR="$ROOT_DIR"
-echo "Démarrage de l’application Flutter (sans backend)..."
+
+# Par défaut, l’application parle au serveur local. « --local » garde le mode
+# démonstration ; « --api=http://192.168.1.10:8000 » vise une autre adresse,
+# par exemple depuis un vrai téléphone.
+local_only=false
+api=""
+arguments=()
+for argument in "$@"; do
+  case "$argument" in
+    --local) local_only=true ;;
+    --api=*) api="${argument#*=}" ;;
+    *) arguments+=("$argument") ;;
+  esac
+done
+set -- "${arguments[@]}"
+defines=(--dart-define=LOCAL_ONLY_MODE="$local_only")
+if [[ -f "$ROOT_DIR/.env" ]]; then
+  defines+=(--dart-define-from-file="$ROOT_DIR/.env") # Google et Facebook
+fi
+if [[ -n "$api" ]]; then
+  defines+=(--dart-define=API_BASE_URL="$api")
+fi
+
+if [[ "$local_only" == true ]]; then
+  echo "Démarrage de l’application Flutter (démonstration, sans serveur)..."
+else
+  echo "Démarrage de l’application Flutter (serveur ${api:-local, port 8000})..."
+  if ! curl -fs --max-time 3 "${api:-http://127.0.0.1:8000}/api/health/" >/dev/null; then
+    echo "Attention : le serveur ne répond pas. Dans le projet boutikfaso_serv :"
+    echo "  docker compose up -d db && source .venv/bin/activate && python manage.py runserver"
+  fi
+fi
 
 echo "Vérification des dépendances Flutter..."
 (
@@ -64,5 +95,5 @@ echo "Vérification des dépendances Flutter..."
   if [[ "$device" == "linux" ]]; then
     export GDK_BACKEND=x11
   fi
-  flutter run --no-pub "${device_args[@]}" "$@"
+  flutter run --no-pub "${defines[@]}" "${device_args[@]}" "$@"
 )

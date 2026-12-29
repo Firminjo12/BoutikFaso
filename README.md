@@ -17,44 +17,24 @@ L’interface Flutter est conçue pour mobile et ordinateur.
 - Saisie et suivi des dépenses.
 - Affichage adapté aux écrans mobiles et desktop.
 
-## Stack technique prévu
+## Stack technique
 
-### Application Flutter
-
-| Technologie | Rôle prévu |
+| Technologie | Rôle |
 |---|---|
-| Flutter et Dart | Application mobile et desktop |
+| Flutter et Dart | Application mobile, web et ordinateur |
 | GetX | Navigation, état d’écran et injection des contrôleurs |
-| Drift / SQLite | Données locales persistantes et fonctionnement hors ligne |
-| Dio | Appels HTTP vers l’API, authentification, erreurs et téléversement de photos |
+| Dio | Appels à l’API, session et envoi des photos |
+| flutter_secure_storage | Session, copie locale des données et file d’attente hors ligne |
 
-### Backend et base de données
-
-| Technologie | Rôle prévu |
-|---|---|
-| Python et FastAPI | API REST versionnée |
-| Pydantic | Validation et schémas des requêtes/réponses |
-| SQLAlchemy 2 | Accès aux données et transactions métier |
-| Alembic | Migrations du schéma PostgreSQL |
-| PostgreSQL | Base de données centrale |
-
-### Sécurité et infrastructure
-
-- JWT pour les jetons d’accès ; OAuth2 pour le flux d’autorisation retenu. Pour une connexion OAuth native, prévoir Authorization Code avec PKCE.
-- Argon2id pour le hachage des mots de passe.
-- Permissions par utilisateur et par boutique, vérifiées côté serveur à chaque requête.
-- Docker et Docker Compose pour les environnements reproductibles.
-- VPS Ubuntu, Nginx et HTTPS pour l’hébergement.
-- Sauvegardes automatisées de PostgreSQL et procédure de restauration vérifiée.
-- Pytest, tests API et tests de synchronisation pour valider les opérations métier et le mode hors ligne.
-
-Le stack backend et local décrit ici est la cible prévue ; il n’est pas encore intégré à l’application.
+Le serveur (Django, PostgreSQL) est dans un autre dépôt, `boutikfaso_serv`.
 
 ## État actuel et limites
 
-Le projet est actuellement un prototype Flutter/GetX sans API ni base de données. Les données métier sont conservées en mémoire pendant la session. Les espaces de commerçants peuvent être créés et sélectionnés localement, mais ils ne sont pas des comptes authentifiés et leurs données ne sont ni sécurisées entre utilisateurs ni conservées après fermeture de l’application.
+L’application est reliée au serveur : comptes, dossier boutique, catalogue, stock, ventes, clients, dépenses, notifications et profil. Sans connexion, les opérations sont gardées sur l’appareil puis envoyées au retour du réseau, sans doublon.
 
-Drift/SQLite, Dio, FastAPI, PostgreSQL, l’authentification, la synchronisation et les sauvegardes restent à implémenter. Les photos de produits sont actuellement référencées par un chemin local ; leur téléversement et leur stockage durable restent à faire.
+- Google et Facebook fonctionnent sur Android et sur le web, une fois configurés (voir plus bas). Ailleurs (Linux, Windows, macOS, iOS), le bouton indique qu’il n’est pas disponible.
+- Un compte ouvert avec Google ou Facebook n’a pas de mot de passe, donc pas de connexion hors ligne après une déconnexion.
+- Les menus suivent le rôle : caissier, gestionnaire de stock, gérant ou propriétaire. Le serveur reste seul à contrôler les droits.
 
 ## Architecture Flutter
 
@@ -65,23 +45,17 @@ lib/
 ├── app.dart
 ├── main.dart
 ├── core/
-│   ├── navigation/       # Shell responsive, navigation et sélection d’espace local
+│   ├── api/              # Client HTTP, chargement des données, hors ligne et synchronisation
+│   ├── navigation/       # Navigation adaptée à la taille de l’écran
 │   ├── routes/           # Routes GetX
 │   ├── theme/            # Thème et palette
-│   ├── widgets/          # Composants communs
-│   └── workspace/        # Espaces commerçants temporaires actuels
-└── modules/
-    ├── home/             # Tableau de bord
-    ├── products/         # Catalogue, catégories et photo produit
-    ├── stock/            # Mouvements et alertes
-    ├── cashier/          # Caisse et panier
-    ├── sales/            # Validation, ventes et reçus
-    ├── clients/          # Clients, dettes et remboursements
-    ├── expenses/         # Dépenses
-    └── shared/           # Écrans provisoires
+│   ├── utils/            # Fonctions communes
+│   └── widgets/          # Composants communs
+└── modules/              # auth, home, shop, products, stock, cashier, sales, clients,
+                          # expenses, notifications, sync, menu, welcome, shared
 ```
 
-Quand l’intégration des données commencera, les contrôleurs GetX devront utiliser des dépôts par domaine. Ces dépôts coordonneront Drift/SQLite et Dio ; les règles d’autorisation et la validation définitive des ventes resteront côté serveur.
+Les droits, les prix et le stock définitifs sont toujours vérifiés par le serveur.
 
 ## Prérequis
 
@@ -90,18 +64,59 @@ Quand l’intégration des données commencera, les contrôleurs GetX devront ut
 
 ## Démarrer l’application
 
-À la racine du projet :
+Lancer d’abord le serveur, dans le projet `boutikfaso_serv` :
 
 ```sh
-flutter pub get
-flutter run
+docker compose up -d db
+source .venv/bin/activate
+python manage.py runserver
 ```
 
-Pour lancer explicitement la version Linux desktop :
+Puis, à la racine de ce projet :
 
 ```sh
-flutter run -d linux
+./dev.sh                                 # serveur local, port 8000
+./dev.sh -d chrome                       # version web
+./dev.sh --local                         # démonstration, sans serveur
+./dev.sh --api=http://192.168.1.10:8000  # vrai téléphone, sur le même réseau
 ```
+
+Pour un vrai téléphone, lancer le serveur avec `python manage.py runserver 0.0.0.0:8000` et ajouter l’adresse de l’ordinateur à `DJANGO_ALLOWED_HOSTS` dans son `.env`.
+
+`flutter run -d chrome` marche aussi : il parle au serveur local.
+
+## Connexion Google et Facebook
+
+Les identifiants publics de Google et Facebook sont dans l’application. `.env` (copié de `.env.example`) sert à les remplacer et à donner le jeton client Facebook, nécessaire sur Android ; `./dev.sh` le lit tout seul. Ne jamais y mettre la clé secrète de Facebook.
+
+**Google, Android** : dans la console Firebase, ajouter une application Android avec le paquet `com.example.boutik_faso` et l’empreinte SHA-1 de la clé de signature :
+
+```sh
+keytool -J-Duser.language=en -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey
+```
+
+La clé de publication, puis celle de Google Play, ont chacune leur empreinte à ajouter.
+
+**Google, web** : l’adresse du site doit figurer dans les « Origines JavaScript autorisées » de l’ID client Web (console Google Cloud, Identifiants). En développement, l’adresse est toujours `http://localhost:5000` (`web_dev_config.yaml`), déjà acceptée.
+
+**Facebook, Android** : ajouter la plateforme Android (paquet `com.example.boutik_faso`, activité `com.example.boutik_faso.MainActivity`) avec l’empreinte de clé ci-dessous, et copier le jeton client (Paramètres avancés) dans `FACEBOOK_CLIENT_TOKEN`.
+
+```sh
+keytool -exportcert -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | openssl sha1 -binary | base64
+```
+
+**Facebook, web** : dans Facebook Login > Paramètres, activer la connexion avec le SDK JavaScript et déclarer le domaine du site. Le site publié doit être en HTTPS.
+
+Tant que l’application Facebook est en mode développement, seuls ses administrateurs et testeurs peuvent se connecter.
+
+## Construire une version publiée
+
+```sh
+flutter build web --release --dart-define-from-file=.env --dart-define=API_BASE_URL=https://api.exemple.com
+flutter build apk --release --dart-define-from-file=.env --dart-define=API_BASE_URL=https://api.exemple.com
+```
+
+Une version publiée parle toujours au serveur ; sur Android, l’adresse doit être en HTTPS. Pour le web, ajouter l’adresse du site à `DJANGO_CORS_ORIGINS` côté serveur.
 
 ## Vérification et tests
 
@@ -110,11 +125,7 @@ flutter analyze
 flutter test
 ```
 
-Les tests du backend seront ajoutés dans son propre projet Python lorsque l’API sera créée :
-
-```sh
-pytest
-```
+`test/server_e2e_test.dart` déroule un parcours complet contre un vrai serveur ; il est ignoré par défaut, son en-tête explique comment le lancer.
 
 ## Principes métier
 

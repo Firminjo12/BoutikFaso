@@ -120,12 +120,18 @@ class AuthPasswordField extends StatefulWidget {
     required this.controller,
     required this.onSubmitted,
     this.focusNode,
+    this.isNew = false,
+    this.newLabel = 'Mot de passe',
     super.key,
   });
 
   final TextEditingController controller;
   final VoidCallback onSubmitted;
   final FocusNode? focusNode;
+
+  /// Mot de passe à choisir, et non à retrouver.
+  final bool isNew;
+  final String newLabel;
 
   @override
   State<AuthPasswordField> createState() => _AuthPasswordFieldState();
@@ -148,7 +154,7 @@ class _AuthPasswordFieldState extends State<AuthPasswordField> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         LabeledField(
-          label: 'Mot de passe',
+          label: widget.isNew ? widget.newLabel : 'Mot de passe',
           child: TextFormField(
             controller: widget.controller,
             focusNode: widget.focusNode,
@@ -165,8 +171,11 @@ class _AuthPasswordFieldState extends State<AuthPasswordField> {
                 ),
               ),
             ),
-            validator: (value) =>
-                (value?.length ?? 0) < 6 ? '6 caractères minimum.' : null,
+            validator: widget.isNew
+                ? validateNewPassword
+                : (value) => (value?.isEmpty ?? true)
+                      ? 'Saisissez votre mot de passe.'
+                      : null,
             onFieldSubmitted: (_) => widget.onSubmitted(),
           ),
         ),
@@ -221,6 +230,10 @@ class ForgotPasswordButton extends StatelessWidget {
     child: const Text('Mot de passe oublié ?'),
   );
 }
+
+/// Même minimum que le serveur, qui refuse aussi les mots de passe courants.
+String? validateNewPassword(String? value) =>
+    (value?.length ?? 0) < 8 ? '8 caractères minimum.' : null;
 
 String? validateIdentifier(String? value) =>
     (value?.trim().length ?? 0) < 5 ? 'Saisissez un identifiant valide.' : null;

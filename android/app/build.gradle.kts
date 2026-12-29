@@ -1,8 +1,20 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// Valeurs passées par --dart-define(-from-file) : une seule source, voir .env.example.
+val dartDefines: Map<String, String> =
+    (project.findProperty("dart-defines") as String? ?: "")
+        .split(",")
+        .filter { it.isNotEmpty() }
+        .associate {
+            val define = String(Base64.getDecoder().decode(it))
+            define.substringBefore("=") to define.substringAfter("=")
+        }
 
 android {
     namespace = "com.example.boutik_faso"
@@ -12,6 +24,10 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        resValues = true
     }
 
     defaultConfig {
@@ -27,6 +43,10 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        val facebookAppId = dartDefines["FACEBOOK_APP_ID"].orEmpty()
+        resValue("string", "facebook_app_id", facebookAppId)
+        resValue("string", "facebook_client_token", dartDefines["FACEBOOK_CLIENT_TOKEN"].orEmpty())
+        resValue("string", "fb_login_protocol_scheme", "fb$facebookAppId")
     }
 
     buildTypes {

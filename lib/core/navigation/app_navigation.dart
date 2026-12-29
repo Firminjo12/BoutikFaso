@@ -12,6 +12,7 @@ import '../../modules/auth/controllers/auth_controller.dart';
 import '../../modules/home/views/account_dialogs.dart';
 import '../../modules/shop/controllers/shop_controller.dart';
 import '../../modules/shop/models/shop_application.dart';
+import '../../modules/shop/shop_access.dart';
 import '../../modules/shop/widgets/shop_widgets.dart';
 import 'navigation_item.dart';
 
@@ -97,8 +98,12 @@ class AppShell extends StatelessWidget {
   Widget _build(BuildContext context, ShopStatus? status) {
     final isWide = MediaQuery.sizeOf(context).width >= 900;
     final currentRoute = Get.currentRoute;
-    final desktopItems = _allowed(_desktopItems, status);
-    final mobileItems = _allowed(_mobileItems, status);
+    List<NavigationItem> visible(List<NavigationItem> items) => _allowed(
+      items,
+      status,
+    ).where((item) => ShopAccess.opens(item.route)).toList();
+    final desktopItems = visible(_desktopItems);
+    final mobileItems = visible(_mobileItems);
 
     if (isWide) {
       return Scaffold(
@@ -137,7 +142,10 @@ class AppShell extends StatelessWidget {
             AppRoutes.productDetails ||
             AppRoutes.productForm ||
             AppRoutes.productSaved ||
-            AppRoutes.stockMovement => AppRoutes.stock,
+            AppRoutes.stockMovement =>
+              ShopAccess.opens(AppRoutes.stock)
+                  ? AppRoutes.stock
+                  : AppRoutes.menu,
             AppRoutes.sales ||
             AppRoutes.basket ||
             AppRoutes.payment ||

@@ -6,6 +6,7 @@ import '../../../core/routes/app_routes.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/mockup_widgets.dart';
+import '../../shop/shop_access.dart';
 import '../../sync/widgets/operation_tile.dart';
 import '../controllers/home_controller.dart';
 
@@ -49,14 +50,17 @@ class OfflineHome extends GetView<HomeController> {
                 note: 'Données de cet appareil',
               ),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: StatCard(
-                label: 'Argent en caisse',
-                value: formatFcfa(controller.cashToday),
-                note: 'Espèces disponibles',
+            // Le montant déduit les dépenses, que le caissier ne reçoit pas.
+            if (ShopAccess.opens(AppRoutes.expenses)) ...[
+              const SizedBox(width: 12),
+              Expanded(
+                child: StatCard(
+                  label: 'Argent en caisse',
+                  value: formatFcfa(controller.cashToday),
+                  note: 'Espèces disponibles',
+                ),
               ),
-            ),
+            ],
           ],
         ),
         gap,

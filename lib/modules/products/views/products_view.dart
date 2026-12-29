@@ -8,6 +8,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/mockup_widgets.dart';
 import '../../../core/widgets/paged_table.dart';
+import '../../shop/shop_access.dart';
 import '../controllers/products_controller.dart';
 import '../models/product.dart';
 import 'category_manager_dialog.dart';
@@ -61,11 +62,13 @@ class ProductsView extends GetView<ProductsController> {
           child: _SearchField(hint: 'Nom, catégorie ou code'),
         ),
         const SizedBox(height: 16),
-        const FilledButton(
-          onPressed: addProduct,
-          child: Text('Ajouter un produit'),
-        ),
-        const SizedBox(height: 16),
+        if (_edits) ...const [
+          FilledButton(
+            onPressed: addProduct,
+            child: Text('Ajouter un produit'),
+          ),
+          SizedBox(height: 16),
+        ],
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
@@ -90,7 +93,7 @@ class ProductsView extends GetView<ProductsController> {
             _ProductTile(
               product: product,
               onOpen: () => _openProduct(product),
-              onDelete: () => _deleteProduct(product),
+              onDelete: _edits ? () => _deleteProduct(product) : null,
             ),
       ],
     );
@@ -131,14 +134,16 @@ class ProductsView extends GetView<ProductsController> {
                 ],
               ),
             ),
-            const SizedBox(width: 24),
-            const SizedBox(
-              width: 215,
-              child: FilledButton(
-                onPressed: addProduct,
-                child: Text('Ajouter un produit'),
+            if (_edits) ...const [
+              SizedBox(width: 24),
+              SizedBox(
+                width: 215,
+                child: FilledButton(
+                  onPressed: addProduct,
+                  child: Text('Ajouter un produit'),
+                ),
               ),
-            ),
+            ],
           ],
         ),
         const SizedBox(height: 24),
@@ -174,7 +179,7 @@ class ProductsView extends GetView<ProductsController> {
                   _ProductTable(
                     products: controller.filteredProducts,
                     onOpen: _openProduct,
-                    onDelete: _deleteProduct,
+                    onDelete: _edits ? _deleteProduct : null,
                   ),
               ],
             ),
@@ -201,7 +206,7 @@ class ProductsView extends GetView<ProductsController> {
             items: {
               _allCategories: 'Toutes catégories',
               for (final item in controller.categories) item: item,
-              manage: 'Gérer les catégories…',
+              if (_edits) manage: 'Gérer les catégories…',
             },
             onSelected: (value) => value == manage
                 ? Get.dialog<void>(const CategoryManagerDialog())
@@ -242,9 +247,9 @@ class ProductsView extends GetView<ProductsController> {
 
   Future<void> _export() async {
     final rows = [
-      'Produit;SKU;Catégorie;Prix d’achat;Prix de vente;Quantité;État',
+      'Produit;SKU;Catégorie;${_edits ? 'Prix d’achat;' : ''}Prix de vente;Quantité;État',
       for (final item in controller.filteredProducts)
-        '${item.name};${item.sku};${item.category};${item.purchasePrice};${item.salePrice};${item.quantity};${_status(item.stockStatus).$1}',
+        '${item.name};${item.sku};${item.category};${_edits ? '${item.purchasePrice};' : ''}${item.salePrice};${item.quantity};${_status(item.stockStatus).$1}',
     ];
     await Clipboard.setData(ClipboardData(text: rows.join('\n')));
     Get.snackbar(
@@ -316,6 +321,9 @@ class ProductsView extends GetView<ProductsController> {
   }
 }
 
+/// Le caissier consulte le catalogue sans le modifier.
+bool get _edits => ShopAccess.opens(AppRoutes.productForm);
+
 ({int low, int out}) _alerts(List<Product> products) => (
   low: products
       .where((item) => item.stockStatus == ProductStockStatus.low)
@@ -382,7 +390,7 @@ class _ProductTile extends StatelessWidget {
 
   final Product product;
   final VoidCallback onOpen;
-  final VoidCallback onDelete;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) => Card(
@@ -436,18 +444,19 @@ class _ProductTable extends StatelessWidget {
 
   final List<Product> products;
   final ValueChanged<Product> onOpen;
-  final ValueChanged<Product> onDelete;
+  final ValueChanged<Product>? onDelete;
 
   @override
   Widget build(BuildContext context) => PagedTable<Product>(
     items: products,
     noun: 'produit',
     onTap: onOpen,
-    columns: const [
+    columns: [
       ('Produit', 196),
       ('SKU', 100),
       ('Catégorie', 142),
-      ('Prix d’achat', 126),
+      // Le serveur n’envoie pas le prix d’achat au caissier.
+      if (onDelete != null) ('Prix d’achat', 126),
       ('Prix de vente', 126),
       ('Qté', 54),
       ('État', 126),
@@ -459,20 +468,21 @@ class _ProductTable extends StatelessWidget {
         TableText(product.name, weight: FontWeight.w600),
         TableText(product.sku.isEmpty ? '—' : product.sku),
         TableText(product.category),
-        TableText(formatFcfa(product.purchasePrice)),
+        if (onDelete != null) TableText(formatFcfa(product.purchasePrice)),
         TableText(formatFcfa(product.salePrice)),
         TableText(formatNumber(product.quantity)),
         TableText(status, color: statusColor),
         Row(
           children: [
-            InkWell(
-              onTap: () => editProduct(product),
-              child: const TableText(
-                'Modifier',
-                color: AppColors.primary,
-                weight: FontWeight.w600,
+            if (onDelete != null)
+              InkWell(
+                onTap: () => editProduct(product),
+                child: const TableText(
+                  'Modifier',
+                  color: AppColors.primary,
+                  weight: FontWeight.w600,
+                ),
               ),
-            ),
             PopupMenuButton<void>(
               tooltip: 'Autres actions',
               padding: EdgeInsets.zero,
@@ -481,10 +491,11 @@ class _ProductTable extends StatelessWidget {
                   onTap: () => onOpen(product),
                   child: const Text('Voir le produit'),
                 ),
-                PopupMenuItem(
-                  onTap: () => onDelete(product),
-                  child: const Text('Supprimer'),
-                ),
+                if (onDelete case final onDelete?)
+                  PopupMenuItem(
+                    onTap: () => onDelete(product),
+                    child: const Text('Supprimer'),
+                  ),
               ],
               child: const Padding(
                 padding: EdgeInsets.all(8),

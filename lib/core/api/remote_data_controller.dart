@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -8,10 +9,12 @@ import '../../modules/clients/controllers/clients_controller.dart';
 import '../../modules/clients/models/client.dart';
 import '../../modules/expenses/controllers/expenses_controller.dart';
 import '../../modules/expenses/models/expense.dart';
+import '../../modules/notifications/controllers/notifications_controller.dart';
 import '../../modules/products/controllers/products_controller.dart';
 import '../../modules/products/models/product.dart';
 import '../../modules/sales/controllers/sales_controller.dart';
 import '../../modules/sales/models/sale.dart';
+import '../../modules/shop/controllers/shop_controller.dart';
 import '../../modules/stock/controllers/stock_controller.dart';
 import '../../modules/stock/models/stock_movement.dart';
 import 'api_client.dart';
@@ -29,9 +32,23 @@ class RemoteDataController extends GetxService {
   final activeUserName = ''.obs;
   final activeUserPhone = ''.obs;
   final activeRole = ''.obs;
-  final todayDashboard = <String, dynamic>{}.obs;
-  final weekDashboard = <String, dynamic>{}.obs;
-  final monthSummary = <String, dynamic>{}.obs;
+
+  /// Dernier état reçu du serveur : compte, boutique, curseur et, pour chaque
+  /// collection, les lignes par identifiant.
+  Map<String, dynamic>? _server;
+  String? _serverScope;
+  Future<void> _refreshTail = Future<void>.value();
+
+  static const _collections = [
+    'categories',
+    'products',
+    'clients',
+    'sales',
+    'credit_entries',
+    'expenses',
+    'stock_movements',
+  ];
+
   int _loadGeneration = 0;
 
   String get merchantPath => api.merchantPath;
@@ -55,9 +72,8 @@ class RemoteDataController extends GetxService {
     activeUserPhone.value = '';
     activeRole.value = '';
     merchants.clear();
-    todayDashboard.clear();
-    weekDashboard.clear();
-    monthSummary.clear();
+    _server = null;
+    _serverScope = null;
     if (Get.isRegistered<CartController>()) Get.find<CartController>().clear();
     if (Get.isRegistered<ProductsController>()) {
       Get.find<ProductsController>().products.clear();
@@ -99,285 +115,246 @@ class RemoteDataController extends GetxService {
       }
       return;
     }
-    final generation = ++_loadGeneration;
+    final generation = _loadGeneration;
     loading.value = true;
     error.value = '';
     try {
-      final merchantId = await api.merchantId;
-      if (merchantId == null || merchantId.isEmpty) {
-        // Compte sans boutique : seul le nom est utile à l’accueil.
-        final me = (await api.dio.get<Map<String, dynamic>>('/me')).data;
-        if (generation != _loadGeneration) return;
-        activeUserName.value = (me?['user']?['full_name'] ?? '').toString();
-        activeUserPhone.value = (me?['user']?['phone'] ?? '').toString();
-        return;
-      }
-      api.selectMerchant(merchantId);
-      activeMerchantId.value = merchantId;
-      final merchantResponse = await api.dio.get<Map<String, dynamic>>('/me');
-      if (generation != _loadGeneration) return;
-      final me = merchantResponse.data!;
-      final userId = me['user']?['id']?.toString();
-      if (userId != null && userId.isNotEmpty) await api.setAccountId(userId);
-      final merchantList = (await api.dio.get<List<dynamic>>('/me/merchants'))
-          .data!
-          .cast<Map<String, dynamic>>();
-      if (generation != _loadGeneration) return;
-      activeMerchantName.value = (me['active_merchant']?['name'] ?? '')
-          .toString();
-      activeMerchantAddress.value = (me['active_merchant']?['address'] ?? '')
-          .toString();
-      activeUserName.value = (me['user']?['full_name'] ?? '').toString();
-      activeUserPhone.value = (me['user']?['phone'] ?? '').toString();
-      activeRole.value = (me['role'] ?? '').toString();
-      merchants.assignAll(merchantList);
-      final collections = await Future.wait<List<dynamic>>([
-        _fetchAll('$merchantPath/products'),
-        _fetchAll('$merchantPath/clients'),
-        _fetchAll('$merchantPath/expenses'),
-        _fetchAll('$merchantPath/sales'),
-        _fetchAll('$merchantPath/stock/movements'),
-      ]);
-      final categoriesResponse = await api.dio.get<List<dynamic>>(
-        '$merchantPath/categories',
-      );
-      final dashboards = await Future.wait<Map<String, dynamic>>([
-        api.dio
-            .get<Map<String, dynamic>>(
-              '$merchantPath/dashboard',
-              queryParameters: {'period': 'today'},
-            )
-            .then((response) => response.data!),
-        api.dio
-            .get<Map<String, dynamic>>(
-              '$merchantPath/dashboard',
-              queryParameters: {'period': 'week'},
-            )
-            .then((response) => response.data!),
-        api.dio
-            .get<Map<String, dynamic>>(
-              '$merchantPath/reports/summary',
-              queryParameters: {'period': 'month'},
-            )
-            .then((response) => response.data!),
-      ]);
-      if (generation != _loadGeneration) return;
-      final categories = (categoriesResponse.data ?? const <dynamic>[])
-          .cast<Map<String, dynamic>>();
-      categoryIds
-        ..clear()
-        ..addEntries(
-          categories.map(
-            (row) => MapEntry(row['name'].toString(), row['id'].toString()),
-          ),
-        );
-      final productRows = collections[0].cast<Map<String, dynamic>>();
-      final clientRows = collections[1].cast<Map<String, dynamic>>();
-      final expenseRows = collections[2].cast<Map<String, dynamic>>();
-      final saleRows = collections[3].cast<Map<String, dynamic>>();
-      final movementRows = collections[4].cast<Map<String, dynamic>>();
-      final clientTransactions = await _clientTransactions(clientRows);
-      if (generation != _loadGeneration) return;
-      await api.storage.write(
-        key: await _cacheKey(merchantId),
-        value: jsonEncode({
-          'merchant_name': activeMerchantName.value,
-          'merchant_address': activeMerchantAddress.value,
-          'user_name': activeUserName.value,
-          'user_phone': activeUserPhone.value,
-          'role': activeRole.value,
-          'merchants': merchantList,
-          'categories': categories,
-          'products': productRows,
-          'clients': clientRows,
-          'sales': saleRows,
-          'expenses': expenseRows,
-          'movements': movementRows,
-          'today': dashboards[0],
-          'week': dashboards[1],
-          'month': dashboards[2],
-          'transactions': clientTransactions
-              .map(
-                (item) => {
-                  'id': item.id,
-                  'client_id': item.clientId,
-                  'type': item.type.name,
-                  'amount': item.amount,
-                  'date': item.date.toIso8601String(),
-                  'description': item.description,
-                  'sale_reference': item.saleReference,
-                  'due_date': item.dueDate?.toIso8601String(),
-                  'note': item.note,
-                  'method': item.method,
-                },
-              )
-              .toList(),
-        }),
-      );
-      todayDashboard.assignAll(dashboards[0]);
-      weekDashboard.assignAll(dashboards[1]);
-      monthSummary.assignAll(dashboards[2]);
-
-      if (Get.isRegistered<ProductsController>()) {
-        final products = Get.find<ProductsController>();
-        products.categories.assignAll(
-          categories.map((row) => row['name'].toString()),
-        );
-        products.products.assignAll(productRows.map(_product));
-      }
-      if (Get.isRegistered<ClientsController>()) {
-        final clients = Get.find<ClientsController>();
-        final purchases = <String, int>{};
-        for (final sale in saleRows) {
-          final clientId = sale['client_id']?.toString();
-          if (clientId != null) {
-            purchases.update(
-              clientId,
-              (value) => value + _int(sale['total_amount']),
-              ifAbsent: () => _int(sale['total_amount']),
-            );
-          }
-        }
-        clients.clients.assignAll(
-          clientRows.map(
-            (row) => _client(row, purchases[row['id'].toString()] ?? 0),
-          ),
-        );
-        clients.transactions.assignAll(clientTransactions);
-        clients.selectedClientId.value = clients.clients.firstOrNull?.id ?? '';
-      }
-      if (Get.isRegistered<SalesController>()) {
-        Get.find<SalesController>().sales.assignAll(saleRows.map(saleFromApi));
-      }
-      if (Get.isRegistered<ExpensesController>()) {
-        Get.find<ExpensesController>().expenses.assignAll(
-          expenseRows.map(_expense),
-        );
-      }
-      if (Get.isRegistered<StockController>()) {
-        Get.find<StockController>().movements.assignAll(
-          movementRows.map(_movement),
-        );
-      }
-    } on DioException catch (e) {
-      error.value = _message(e);
-      final restored = await _restoreSnapshot();
-      if (!restored) Get.snackbar('Erreur de synchronisation', error.value);
+      await refresh(force: true);
     } catch (e) {
-      error.value = e.toString();
+      if (generation != _loadGeneration) return;
+      error.value = e is DioException ? ApiClient.messageOf(e) : e.toString();
       final restored = await _restoreSnapshot();
       if (!restored) Get.snackbar('Erreur de synchronisation', error.value);
     } finally {
-      if (generation == _loadGeneration) loading.value = false;
+      loading.value = false;
+    }
+  }
+
+  /// Lit les changements depuis la dernière lecture. Les écrans ne sont mis à
+  /// jour que s’il y en a, ou si [force] demande d’effacer un état provisoire.
+  Future<void> refresh({bool force = false}) async {
+    // Une lecture à la fois : elles partagent le même curseur.
+    final previous = _refreshTail;
+    final done = Completer<void>();
+    _refreshTail = done.future;
+    await previous;
+    try {
+      await _refresh(force);
+    } finally {
+      done.complete();
+    }
+  }
+
+  Future<Map<String, dynamic>> _get(
+    String path, [
+    Map<String, dynamic>? query,
+  ]) async {
+    final data = (await api.dio.get<dynamic>(
+      path,
+      queryParameters: query,
+    )).data;
+    return data is Map ? data.cast<String, dynamic>() : {};
+  }
+
+  Future<void> _refresh(bool force) async {
+    final generation = _loadGeneration;
+    final merchantId = await api.merchantId ?? '';
+    final me = await _get('/me');
+    if (generation != _loadGeneration) return;
+    final userId = me['user']?['id']?.toString() ?? '';
+    if (userId.isNotEmpty) await api.setAccountId(userId);
+    if (merchantId.isEmpty) {
+      // Compte sans boutique : seul le nom est utile à l’accueil.
+      await _showUser(me);
+      return;
+    }
+    api.selectMerchant(merchantId);
+    final scope = await _cacheKey(merchantId);
+    final shop = await _get('/merchants/$merchantId');
+    final status = shop['status']?.toString();
+    final application = me['role'] == 'owner' && status != 'none'
+        ? await _get('/merchants/$merchantId/application')
+        : <String, dynamic>{};
+    final list = (await api.dio.get<dynamic>('/me/merchants')).data;
+
+    final known =
+        (_serverScope == scope ? _server : await _readCache(scope)) ?? {};
+    final header = {
+      'me': me,
+      'shop': shop,
+      'application': application,
+      'merchants': list is List ? list : const <dynamic>[],
+    };
+    // Rôle ou état du dossier changé : d’autres données deviennent visibles.
+    final access = '${me['role']}/$status';
+    final previous = known['access'] == access ? known : <String, dynamic>{};
+    final data = <String, dynamic>{
+      ...header,
+      'access': access,
+      for (final name in _collections)
+        name: {...?(previous[name] as Map?)?.cast<String, dynamic>()},
+    };
+    var changed = header.entries.any(
+      (entry) => jsonEncode(entry.value) != jsonEncode(previous[entry.key]),
+    );
+    var cursor = previous['cursor']?.toString();
+    // Le catalogue s’ouvre à l’envoi du dossier.
+    while (status != 'none') {
+      final page = await _get('/sync/pull', {'cursor': ?cursor, 'limit': 500});
+      for (final name in _collections) {
+        final rows = data[name] as Map<String, dynamic>;
+        for (final row in page[name] as List? ?? const []) {
+          final id = (row as Map)['id'].toString();
+          if (jsonEncode(rows[id]) == jsonEncode(row)) continue;
+          rows[id] = row;
+          changed = true;
+        }
+      }
+      final next = page['next_cursor']?.toString() ?? '';
+      if (next.isEmpty) break;
+      cursor = next;
+      if (page['has_more'] != true) break;
+    }
+    // Déconnexion ou changement de boutique pendant la lecture.
+    if (generation != _loadGeneration || await api.merchantId != merchantId) {
+      return;
+    }
+    data['cursor'] = cursor;
+    _server = data;
+    _serverScope = scope;
+    if (changed) {
+      await api.storage.write(key: scope, value: jsonEncode(data));
+    }
+    if (changed || force) await _apply(data, merchantId);
+    if (Get.isRegistered<NotificationsController>() && status != null) {
+      await Get.find<NotificationsController>().loadRead();
+    }
+  }
+
+  Future<void> _showUser(Map<String, dynamic> me) async {
+    activeUserName.value = (me['user']?['full_name'] ?? '').toString();
+    activeUserPhone.value = (me['user']?['phone'] ?? '').toString();
+    activeRole.value = (me['role'] ?? '').toString();
+    await api.updateLocalProfile({
+      'user_name': activeUserName.value,
+      'user_phone': activeUserPhone.value,
+    });
+  }
+
+  Future<Map<String, dynamic>?> _readCache(String key) async {
+    final raw = await api.storage.read(key: key);
+    if (raw == null) return null;
+    try {
+      return jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
     }
   }
 
   Future<bool> _restoreSnapshot() async {
     final merchantId = await api.merchantId;
-    if (merchantId == null) return false;
-    final raw = await api.storage.read(key: await _cacheKey(merchantId));
-    if (raw == null) return false;
+    if (merchantId == null || merchantId.isEmpty) return false;
+    final data = await _readCache(await _cacheKey(merchantId));
+    if (data == null) return false;
     try {
-      final data = jsonDecode(raw) as Map<String, dynamic>;
-      List<Map<String, dynamic>> rows(String key) =>
-          (data[key] as List<dynamic>? ?? const [])
-              .cast<Map<String, dynamic>>();
-      final categories = rows('categories');
-      final productRows = rows('products');
-      final clientRows = rows('clients');
-      final saleRows = rows('sales');
-      categoryIds
-        ..clear()
-        ..addEntries(
-          categories.map(
-            (row) => MapEntry(row['name'].toString(), row['id'].toString()),
-          ),
-        );
-      merchants.assignAll(rows('merchants'));
-      activeMerchantId.value = merchantId;
-      activeMerchantName.value = data['merchant_name']?.toString() ?? '';
-      activeMerchantAddress.value = data['merchant_address']?.toString() ?? '';
-      activeUserName.value = data['user_name']?.toString() ?? '';
-      activeUserPhone.value = data['user_phone']?.toString() ?? '';
-      activeRole.value = data['role']?.toString() ?? '';
-      todayDashboard.assignAll(
-        (data['today'] as Map?)?.cast<String, dynamic>() ?? {},
-      );
-      weekDashboard.assignAll(
-        (data['week'] as Map?)?.cast<String, dynamic>() ?? {},
-      );
-      monthSummary.assignAll(
-        (data['month'] as Map?)?.cast<String, dynamic>() ?? {},
-      );
-      if (Get.isRegistered<ProductsController>()) {
-        final controller = Get.find<ProductsController>();
-        controller.categories.assignAll(
-          categories.map((row) => row['name'].toString()),
-        );
-        controller.products.assignAll(productRows.map(_product));
-      }
-      if (Get.isRegistered<ClientsController>()) {
-        final controller = Get.find<ClientsController>();
-        final purchases = <String, int>{};
-        for (final sale in saleRows) {
-          final id = sale['client_id']?.toString();
-          if (id != null) {
-            purchases.update(
-              id,
-              (value) => value + _int(sale['total_amount']),
-              ifAbsent: () => _int(sale['total_amount']),
-            );
-          }
-        }
-        controller.clients.assignAll(
-          clientRows.map(
-            (row) => _client(row, purchases[row['id'].toString()] ?? 0),
-          ),
-        );
-        controller.transactions.assignAll(
-          rows('transactions').map(
-            (row) => ClientTransaction(
-              id: row['id'].toString(),
-              clientId: row['client_id'].toString(),
-              type: ClientTransactionType.values.firstWhere(
-                (value) => value.name == row['type'],
-                orElse: () => ClientTransactionType.creditSale,
-              ),
-              amount: _int(row['amount']),
-              date: DateTime.parse(row['date'].toString()),
-              description: row['description'].toString(),
-              saleReference: row['sale_reference']?.toString(),
-              dueDate: DateTime.tryParse(row['due_date']?.toString() ?? ''),
-              note: (row['note'] ?? '').toString(),
-              method: row['method']?.toString(),
-            ),
-          ),
-        );
-        controller.selectedClientId.value =
-            controller.clients.firstOrNull?.id ?? '';
-      }
-      if (Get.isRegistered<SalesController>()) {
-        Get.find<SalesController>().sales.assignAll(saleRows.map(saleFromApi));
-      }
-      if (Get.isRegistered<ExpensesController>()) {
-        Get.find<ExpensesController>().expenses.assignAll(
-          rows('expenses').map(_expense),
-        );
-      }
-      if (Get.isRegistered<StockController>()) {
-        Get.find<StockController>().movements.assignAll(
-          rows('movements').map(_movement),
-        );
-      }
-      // Les contrôleurs viennent d’être réinitialisés : tout est à rejouer.
-      if (Get.isRegistered<OfflineSyncService>()) {
-        Get.find<OfflineSyncService>().appliedInMemory.clear();
-      }
-      await _reapplyQueuedChanges(merchantId);
+      await _apply(data, merchantId);
       return true;
     } catch (_) {
       return false;
     }
+  }
+
+  /// Remplit les écrans, puis rejoue les opérations encore en file.
+  Future<void> _apply(Map<String, dynamic> data, String merchantId) async {
+    Map<String, dynamic> object(String key) =>
+        (data[key] as Map?)?.cast<String, dynamic>() ?? {};
+    // Du plus récent au plus ancien quand [date] est donnée, sinon par nom.
+    List<Map<String, dynamic>> rows(String key, {String? date, String? name}) {
+      final list = [
+        for (final row in object(key).values)
+          if ((row as Map)['status'] != 'archived' && row['is_voided'] != true)
+            row.cast<String, dynamic>(),
+      ];
+      if (date != null) {
+        list.sort((a, b) => '${b[date]}'.compareTo('${a[date]}'));
+      }
+      if (name != null) {
+        list.sort(
+          (a, b) =>
+              '${a[name]}'.toLowerCase().compareTo('${b[name]}'.toLowerCase()),
+        );
+      }
+      return list;
+    }
+
+    final shop = object('shop');
+    final categories = rows('categories', name: 'name');
+    final saleRows = rows('sales', date: 'sold_at');
+    activeMerchantId.value = merchantId;
+    activeMerchantName.value = (shop['name'] ?? '').toString();
+    activeMerchantAddress.value = (shop['address'] ?? '').toString();
+    if (data['me'] != null) await _showUser(object('me'));
+    merchants.assignAll(
+      (data['merchants'] as List? ?? const []).cast<Map<String, dynamic>>(),
+    );
+    categoryIds
+      ..clear()
+      ..addEntries(
+        categories.map(
+          (row) => MapEntry(row['name'].toString(), row['id'].toString()),
+        ),
+      );
+    if (Get.isRegistered<ShopController>()) {
+      await Get.find<ShopController>().applyServer(shop, object('application'));
+    }
+    if (Get.isRegistered<ProductsController>()) {
+      final products = Get.find<ProductsController>();
+      products.categories.assignAll(
+        categories.map((row) => row['name'].toString()),
+      );
+      products.products.assignAll(rows('products', name: 'name').map(_product));
+    }
+    if (Get.isRegistered<ClientsController>()) {
+      final clients = Get.find<ClientsController>();
+      final ledger = _clientTransactions(
+        rows('credit_entries', date: 'occurred_at'),
+        saleRows,
+      );
+      final purchases = <String, int>{};
+      for (final sale in saleRows.where((sale) => !_voided(sale))) {
+        final id = sale['client_id']?.toString();
+        if (id == null) continue;
+        purchases[id] = (purchases[id] ?? 0) + _int(sale['total_amount']);
+      }
+      clients.clients.assignAll(
+        rows(
+          'clients',
+          name: 'full_name',
+        ).map((row) => _client(row, purchases[row['id'].toString()] ?? 0)),
+      );
+      clients.transactions.assignAll(ledger);
+      if (clients.selectedClient == null) {
+        clients.selectedClientId.value = clients.clients.firstOrNull?.id ?? '';
+      }
+    }
+    if (Get.isRegistered<SalesController>()) {
+      Get.find<SalesController>().sales.assignAll(saleRows.map(saleFromApi));
+    }
+    if (Get.isRegistered<ExpensesController>()) {
+      Get.find<ExpensesController>().expenses.assignAll(
+        rows('expenses', date: 'spent_at').map(_expense),
+      );
+    }
+    if (Get.isRegistered<StockController>()) {
+      Get.find<StockController>().movements.assignAll(
+        rows('stock_movements', date: 'occurred_at').map(_movement),
+      );
+    }
+    // Les contrôleurs viennent d’être réinitialisés : tout est à rejouer.
+    if (Get.isRegistered<OfflineSyncService>()) {
+      Get.find<OfflineSyncService>().appliedInMemory.clear();
+    }
+    await _reapplyQueuedChanges(merchantId);
   }
 
   Future<void> _reapplyQueuedChanges(String merchantId) async {
@@ -665,11 +642,12 @@ class RemoteDataController extends GetxService {
         '/merchants/$id/switch',
       );
       await api.saveTokens(response.data!);
+      _loadGeneration++;
       api.selectMerchant(id);
       await loadFromServer();
       return true;
     } on DioException catch (e) {
-      Get.snackbar('Changement impossible', _message(e));
+      Get.snackbar('Changement impossible', ApiClient.messageOf(e));
       return false;
     }
   }
@@ -683,31 +661,8 @@ class RemoteDataController extends GetxService {
       final id = response.data!['id'].toString();
       return await switchMerchant(id);
     } on DioException catch (e) {
-      Get.snackbar('Création impossible', _message(e));
+      Get.snackbar('Création impossible', ApiClient.messageOf(e));
       return false;
-    }
-  }
-
-  /// Charge toutes les pages d’une collection paginée.
-  ///
-  /// L’API plafonne `limit` à 200 : sans cette boucle, seuls les 200 premiers
-  /// éléments étaient visibles sur les écrans de liste.
-  Future<List<dynamic>> _fetchAll(
-    String path, {
-    Map<String, dynamic>? query,
-  }) async {
-    const pageSize = 200;
-    final rows = <dynamic>[];
-    var offset = 0;
-    while (true) {
-      final response = await api.dio.get<List<dynamic>>(
-        path,
-        queryParameters: {...?query, 'offset': offset, 'limit': pageSize},
-      );
-      final page = response.data ?? const <dynamic>[];
-      rows.addAll(page);
-      if (page.length < pageSize) return rows;
-      offset += pageSize;
     }
   }
 
@@ -720,6 +675,7 @@ class RemoteDataController extends GetxService {
     quantity: _int(row['quantity']),
     alertThreshold: _int(row['stock_alert_threshold']),
     sku: (row['sku'] ?? '').toString(),
+    description: (row['description'] ?? '').toString(),
     imagePath: row['image']?['url']?.toString(),
   );
 
@@ -734,38 +690,61 @@ class RemoteDataController extends GetxService {
     lastActivity: DateTime.tryParse(row['created_at']?.toString() ?? ''),
   );
 
-  Future<List<ClientTransaction>> _clientTransactions(
-    List<Map<String, dynamic>> clients,
-  ) async {
-    final lists = await Future.wait(
-      clients.map((row) async {
-        final id = row['id'].toString();
-        final rows = await _fetchAll('$merchantPath/clients/$id/credit-ledger');
-        return rows.cast<Map<String, dynamic>>().map((raw) {
-          final repayment = raw['entry_type'] == 'repayment';
-          return ClientTransaction(
+  static bool _voided(Map<String, dynamic> sale) => sale['status'] == 'voided';
+
+  /// Carnet de crédit, plus les achats payés des clients connus. Une vente
+  /// annulée n’y figure plus : sa dette et l’écriture inverse se compensent.
+  List<ClientTransaction> _clientTransactions(
+    List<Map<String, dynamic>> ledger,
+    List<Map<String, dynamic>> sales,
+  ) {
+    final receipts = {
+      for (final sale in sales)
+        sale['id'].toString(): sale['receipt_number'].toString(),
+    };
+    final voided = {
+      for (final sale in sales)
+        if (_voided(sale)) sale['id'].toString(),
+    };
+    return [
+      for (final raw in ledger)
+        if (!voided.contains(raw['sale_id']?.toString()))
+          ClientTransaction(
             id: raw['id'].toString(),
-            clientId: id,
-            type: repayment
+            clientId: raw['client_id'].toString(),
+            type: const {'repayment', 'reversal'}.contains(raw['entry_type'])
                 ? ClientTransactionType.repayment
                 : ClientTransactionType.creditSale,
             amount: _int(raw['amount']),
-            date: DateTime.parse(raw['occurred_at'].toString()),
+            date: DateTime.parse(raw['occurred_at'].toString()).toLocal(),
             description:
                 (raw['note'] ??
-                        (repayment ? 'Remboursement' : 'Vente à crédit'))
+                        (raw['entry_type'] == 'repayment'
+                            ? 'Remboursement'
+                            : 'Vente à crédit'))
                     .toString(),
-            saleReference: raw['sale_id']?.toString(),
+            saleReference: receipts[raw['sale_id']?.toString()],
             dueDate: DateTime.tryParse(raw['due_date']?.toString() ?? ''),
             note: (raw['note'] ?? '').toString(),
             method: raw['payment_method'] == null
                 ? null
                 : _payment(raw['payment_method'].toString()).label,
-          );
-        }).toList();
-      }),
-    );
-    return lists.expand((items) => items).toList();
+          ),
+      for (final sale in sales)
+        if (sale['client_id'] != null &&
+            !_voided(sale) &&
+            _int(sale['paid_amount'] ?? 0) > 0)
+          ClientTransaction(
+            id: '${sale['id']}-paid',
+            clientId: sale['client_id'].toString(),
+            type: ClientTransactionType.paidSale,
+            amount: _int(sale['paid_amount']),
+            date: DateTime.parse(sale['sold_at'].toString()).toLocal(),
+            description:
+                'Achat payé · ${_payment(sale['payment_method'].toString()).label}',
+            saleReference: sale['receipt_number'].toString(),
+          ),
+    ];
   }
 
   Sale saleFromApi(Map<String, dynamic> row) {
@@ -782,14 +761,18 @@ class RemoteDataController extends GetxService {
         )
         .toList();
     return Sale(
+      id: row['id'].toString(),
+      voided: _voided(row),
       receiptNumber: row['receipt_number'].toString(),
-      date: DateTime.parse(row['sold_at'].toString()),
+      date: DateTime.parse(row['sold_at'].toString()).toLocal(),
       paymentMethod: _payment(row['payment_method'].toString()),
       lines: lines,
       total: _int(row['total_amount']),
       discount: _int(row['discount_amount'] ?? 0),
       clientId: row['client_id']?.toString(),
       clientName: row['client_name']?.toString(),
+      dueDate: DateTime.tryParse(row['due_date']?.toString() ?? ''),
+      note: (row['note'] ?? '').toString(),
     );
   }
 
@@ -806,13 +789,14 @@ class RemoteDataController extends GetxService {
     id: row['id'].toString(),
     productId: row['product_id'].toString(),
     productName: row['product_name'].toString(),
-    type: row['movement_type'] == 'entry'
-        ? StockMovementType.entry
-        : row['movement_type'] == 'loss'
-        ? StockMovementType.loss
-        : StockMovementType.exit,
+    type: switch (row['movement_type']) {
+      'entry' => StockMovementType.entry,
+      'reversal' => StockMovementType.reversal,
+      'loss' => StockMovementType.loss,
+      _ => StockMovementType.exit,
+    },
     quantity: _int(row['quantity']),
-    date: DateTime.parse(row['occurred_at'].toString()),
+    date: DateTime.parse(row['occurred_at'].toString()).toLocal(),
     note: (row['note'] ?? '').toString(),
   );
 
@@ -825,10 +809,4 @@ class RemoteDataController extends GetxService {
 
   static int _int(dynamic value) =>
       (num.tryParse(value.toString()) ?? 0).round();
-  static String _message(DioException e) {
-    final data = e.response?.data;
-    if (data is Map && data['detail'] != null) return data['detail'].toString();
-    return e.message ??
-        'Impossible de joindre l’API. Vérifiez son adresse et son état.';
-  }
 }

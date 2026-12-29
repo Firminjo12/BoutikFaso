@@ -8,6 +8,7 @@ import '../../../core/routes/app_routes.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/mockup_widgets.dart';
+import '../controllers/sales_controller.dart';
 import '../models/sale.dart';
 
 class SaleReceiptView extends StatelessWidget {
@@ -20,21 +21,38 @@ class SaleReceiptView extends StatelessWidget {
       title: 'Reçu de vente',
       child: arguments is! Sale
           ? const Center(child: Text('Reçu introuvable.'))
-          : MobileColumn(
-              children: [
-                _Receipt(sale: arguments),
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: () => shareReceipt(arguments),
-                  child: const Text('Partager le reçu'),
-                ),
-                const SizedBox(height: 16),
-                OutlinedButton(
-                  onPressed: () => Get.offAllNamed<void>(AppRoutes.sales),
-                  child: const Text('Nouvelle vente'),
-                ),
-              ],
-            ),
+          : Obx(() {
+              final controller = Get.find<SalesController>();
+              final sale = arguments.copyWith(
+                voided: controller.isVoided(arguments),
+              );
+              return MobileColumn(
+                children: [
+                  _Receipt(sale: sale),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: () => shareReceipt(sale),
+                    child: const Text('Partager le reçu'),
+                  ),
+                  const SizedBox(height: 16),
+                  OutlinedButton(
+                    onPressed: () => Get.offAllNamed<void>(AppRoutes.sales),
+                    child: const Text('Nouvelle vente'),
+                  ),
+                  if (controller.canVoid(sale)) ...[
+                    const SizedBox(height: 16),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.error,
+                      ),
+                      onPressed: () =>
+                          Get.dialog<void>(_VoidSaleDialog(sale: sale)),
+                      child: const Text('Annuler la vente'),
+                    ),
+                  ],
+                ],
+              );
+            }),
     );
   }
 }
@@ -69,6 +87,13 @@ class _Receipt extends StatelessWidget {
             const SizedBox(height: 12),
             Text('Reçu #${sale.receiptNumber}', style: text.titleLarge),
             const SizedBox(height: 12),
+            if (sale.voided) ...[
+              Text(
+                'VENTE ANNULÉE',
+                style: text.titleMedium?.copyWith(color: AppColors.error),
+              ),
+              const SizedBox(height: 12),
+            ],
             for (final line in sale.lines)
               InfoTile(
                 icon: Icons.inventory_2_outlined,
@@ -99,15 +124,83 @@ class _Receipt extends StatelessWidget {
                 ),
               ),
             ],
-            const SizedBox(height: 12),
-            Text(
-              'Merci pour votre confiance !',
-              textAlign: TextAlign.center,
-              style: text.titleSmall?.copyWith(color: AppColors.primary),
-            ),
+            if (!sale.voided) ...[
+              const SizedBox(height: 12),
+              Text(
+                'Merci pour votre confiance !',
+                textAlign: TextAlign.center,
+                style: text.titleSmall?.copyWith(color: AppColors.primary),
+              ),
+            ],
           ],
         ),
       ),
+    );
+  }
+}
+
+class _VoidSaleDialog extends StatefulWidget {
+  const _VoidSaleDialog({required this.sale});
+
+  final Sale sale;
+
+  @override
+  State<_VoidSaleDialog> createState() => _VoidSaleDialogState();
+}
+
+class _VoidSaleDialogState extends State<_VoidSaleDialog> {
+  bool _sending = false;
+  String? _error;
+
+  Future<void> _void() async {
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    final error = await Get.find<SalesController>().voidSale(widget.sale);
+    if (!mounted) return;
+    if (error == null) return Navigator.of(context).pop();
+    setState(() {
+      _sending = false;
+      _error = error;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sale = widget.sale;
+    return MockupDialog(
+      children: [
+        Text(
+          'Annuler la vente #${sale.receiptNumber} ?',
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
+        const SizedBox(height: 16),
+        Text(
+          'Les articles reviennent en stock. '
+          '${sale.paymentMethod == PaymentMethod.credit ? 'La dette du client est retirée.' : 'Pensez à rendre ${formatFcfa(sale.total)} au client.'} '
+          'La vente reste visible, marquée « Annulée ». '
+          'Cette action est définitive.',
+        ),
+        if (_error case final error?) ...[
+          const SizedBox(height: 16),
+          AppNotice(
+            title: 'Vente non annulée',
+            message: error,
+            kind: AppNoticeKind.error,
+          ),
+        ],
+        const SizedBox(height: 24),
+        FilledButton(
+          onPressed: _sending ? null : _void,
+          child: Text(_sending ? 'Annulation…' : 'Annuler la vente'),
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton(
+          onPressed: _sending ? null : () => Navigator.of(context).pop(),
+          child: const Text('Garder la vente'),
+        ),
+      ],
     );
   }
 }
@@ -151,6 +244,7 @@ Future<void> shareReceipt(Sale sale) async {
       text: [
         ..._merchantLines(),
         'Reçu #${sale.receiptNumber}',
+        if (sale.voided) 'VENTE ANNULÉE',
         formatReceiptDate(sale.date),
         for (final line in sale.lines)
           '${line.productName} · ${_quantity(line)} : ${formatFcfa(line.total)}',

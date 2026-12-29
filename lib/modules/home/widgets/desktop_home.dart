@@ -8,6 +8,7 @@ import '../../../core/widgets/mockup_widgets.dart';
 import '../../../core/widgets/paged_table.dart';
 import '../../products/models/product.dart';
 import '../../sales/models/sale.dart';
+import '../../shop/shop_access.dart';
 import '../controllers/home_controller.dart';
 import 'charts.dart';
 import 'report_panel.dart';
@@ -27,27 +28,33 @@ class DesktopHome extends GetView<HomeController> {
         children: [
           _header(context),
           gap,
-          _stats(narrow ? 2 : 4),
-          gap,
-          ChartRow(
-            stacked: narrow,
-            sideWidth: 376,
-            height: 300,
-            main: _week(context),
-            side: _stock(context),
-          ),
-          gap,
-          ChartRow(
-            stacked: narrow,
-            sideWidth: 376,
-            height: 310,
-            main: _transactions(context),
-            side: _bestSellers(context),
-          ),
+          if (!_sells)
+            _stock(context)
+          else ...[
+            _stats(narrow ? 2 : 4),
+            gap,
+            ChartRow(
+              stacked: narrow,
+              sideWidth: 376,
+              height: 300,
+              main: _week(context),
+              side: _stock(context),
+            ),
+            gap,
+            ChartRow(
+              stacked: narrow,
+              sideWidth: 376,
+              height: 310,
+              main: _transactions(context),
+              side: _bestSellers(context),
+            ),
+          ],
         ],
       );
     }),
   );
+
+  bool get _sells => ShopAccess.opens(AppRoutes.sales);
 
   Widget _header(BuildContext context) {
     final text = Theme.of(context).textTheme;
@@ -70,14 +77,16 @@ class DesktopHome extends GetView<HomeController> {
             ],
           ),
         ),
-        const SizedBox(width: 24),
-        SizedBox(
-          width: 190,
-          child: FilledButton(
-            onPressed: () => Get.toNamed<void>(AppRoutes.sales),
-            child: const Text('Nouvelle vente'),
+        if (_sells) ...[
+          const SizedBox(width: 24),
+          SizedBox(
+            width: 190,
+            child: FilledButton(
+              onPressed: () => Get.toNamed<void>(AppRoutes.sales),
+              child: const Text('Nouvelle vente'),
+            ),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -85,6 +94,8 @@ class DesktopHome extends GetView<HomeController> {
   Widget _stats(int columns) {
     final today = controller.report(1);
     final expenses = today.expenses.length;
+    // Sans les dépenses, le bénéfice serait faux.
+    final manages = ShopAccess.opens(AppRoutes.reports);
     final overdue = controller.overdueDebts;
     Widget card(String label, int amount, String note) => StatCard(
       label: label,
@@ -95,7 +106,7 @@ class DesktopHome extends GetView<HomeController> {
       labelSize: 14,
     );
     return StatGrid(
-      columns: columns,
+      columns: manages ? columns : 2,
       gap: 24,
       children: [
         card(
@@ -103,12 +114,14 @@ class DesktopHome extends GetView<HomeController> {
           today.revenue,
           '${formatCount(today.sales.length, 'vente')} aujourd’hui',
         ),
-        card('Bénéfice estimé', today.profit, 'Après coût et dépenses'),
-        card(
-          'Dépenses du jour',
-          controller.expensesController.todayTotal,
-          '${formatCount(expenses, 'dépense')} enregistrée${expenses > 1 ? 's' : ''}',
-        ),
+        if (manages)
+          card('Bénéfice estimé', today.profit, 'Après coût et dépenses'),
+        if (manages)
+          card(
+            'Dépenses du jour',
+            controller.expensesController.todayTotal,
+            '${formatCount(expenses, 'dépense')} enregistrée${expenses > 1 ? 's' : ''}',
+          ),
         card(
           'Dettes clients',
           controller.clientsController.totalOutstanding,
@@ -179,10 +192,11 @@ class DesktopHome extends GetView<HomeController> {
               ),
             ),
           for (final product in shown) _stockLine(context, product),
-          OutlinedButton(
-            onPressed: () => Get.toNamed<void>(AppRoutes.stock),
-            child: const Text('Gérer le stock'),
-          ),
+          if (ShopAccess.opens(AppRoutes.stock))
+            OutlinedButton(
+              onPressed: () => Get.toNamed<void>(AppRoutes.stock),
+              child: const Text('Gérer le stock'),
+            ),
         ],
       ),
     );
@@ -371,11 +385,14 @@ String _clientAndTime(Sale sale) => [
       : formatShortDate(sale.date),
 ].join(' · ');
 
-Widget _syncState(Sale sale) => TableText(
-  sale.pending ? 'En attente' : 'Synchronisé',
-  color: sale.pending ? AppColors.warningText : AppColors.primary,
-  weight: FontWeight.w600,
-);
+Widget _syncState(Sale sale) {
+  final (label, color) = sale.voided
+      ? ('Annulée', AppColors.error)
+      : sale.pending
+      ? ('En attente', AppColors.warningText)
+      : ('Synchronisé', AppColors.primary);
+  return TableText(label, color: color, weight: FontWeight.w600);
+}
 
 /// Toutes les ventes, avec accès à leur reçu.
 Future<void> showSalesHistory(List<Sale> sales) => Get.dialog<void>(

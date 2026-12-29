@@ -1,5 +1,9 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
 import 'package:get/get.dart';
 
+import '../../../core/api/api_client.dart';
 import '../../../core/api/offline_sync_service.dart';
 import '../../../core/routes/app_routes.dart';
 import '../../../core/utils/formatters.dart';
@@ -249,9 +253,62 @@ class NotificationsController extends GetxController {
 
   void markAllRead() {
     _dismissed.addAll(notifications.map((notification) => notification.id));
+    unawaited(_sendRead(_serverIds.values.toList()));
   }
 
   void markRead(AppNotification notification) {
     _dismissed.add(notification.id);
+    final id = _serverIds[_readKey(notification.id)];
+    if (id != null) unawaited(_sendRead([id]));
+  }
+
+  /// Alertes connues du serveur, par clé de l’alerte affichée.
+  final _serverIds = <String, String>{};
+
+  /// L’alerte du dossier porte la date de la décision, écrite autrement par le
+  /// serveur : une seule existe à la fois.
+  static String _readKey(String id) => id.startsWith('shop-') ? 'shop' : id;
+
+  /// Reprend l’état « lu » du compte, partagé entre ses appareils.
+  Future<void> loadRead() async {
+    final List<dynamic> items;
+    try {
+      final response = await ApiClient.instance.dio.get<dynamic>(
+        '${ApiClient.instance.merchantPath}/notifications',
+        queryParameters: {'limit': 200},
+      );
+      final data = response.data;
+      items = data is Map ? data['items'] as List? ?? const [] : const [];
+    } on DioException {
+      return; // Les alertes restent calculées sur l’appareil.
+    }
+    _serverIds.clear();
+    final read = <String>{};
+    for (final item in items.cast<Map<dynamic, dynamic>>()) {
+      final key = switch (item['kind']) {
+        'low_stock' || 'out_of_stock' => 'stock-${item['target_id']}',
+        'overdue_debt' => 'debt-${item['target_id']}',
+        _ => 'shop',
+      };
+      _serverIds[key] = item['id'].toString();
+      if (item['read'] == true) read.add(key);
+    }
+    for (final id in notifications.map((item) => item.id)) {
+      final key = _readKey(id);
+      if (!_serverIds.containsKey(key)) continue;
+      read.contains(key) ? _dismissed.add(id) : _dismissed.remove(id);
+    }
+  }
+
+  Future<void> _sendRead(List<String> ids) async {
+    if (ids.isEmpty) return;
+    try {
+      await ApiClient.instance.dio.post<void>(
+        '${ApiClient.instance.merchantPath}/notifications/read',
+        data: {'ids': ids},
+      );
+    } on DioException {
+      // Sans Internet, l’alerte reste lue sur cet appareil seulement.
+    }
   }
 }

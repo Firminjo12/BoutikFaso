@@ -8,6 +8,8 @@ import '../../../core/api/remote_data_controller.dart';
 import '../../../core/routes/app_routes.dart';
 import '../../shared/bindings/app_data_binding.dart';
 import '../../shop/controllers/shop_controller.dart';
+import '../services/social_auth.dart';
+import '../widgets/social_sign_in.dart';
 
 class AuthController extends GetxController {
   final api = ApiClient.instance;
@@ -189,21 +191,9 @@ class AuthController extends GetxController {
           options: Options(contentType: Headers.formUrlEncodedContentType),
         )).data!;
       }
-      await api.saveTokens(data);
-      final merchantId = data['active_merchant_id']?.toString();
-      await _cacheAccountId();
-      if (merchantId != null && merchantId.isNotEmpty) {
-        api.selectMerchant(merchantId);
-        await _rememberOffline();
-      }
-      // Sans boutique, l’accueil propose « Créer ma boutique ».
-      isRegister.value = false;
-      await _goHome();
+      await _openSession(data);
     } on DioException catch (error) {
-      final detail = error.response?.data is Map
-          ? (error.response?.data as Map)['detail']?.toString()
-          : null;
-      errorMessage.value = detail ?? _networkMessage(error);
+      errorMessage.value = ApiClient.messageOf(error);
       noInternet.value =
           error.type == DioExceptionType.connectionError ||
           error.type == DioExceptionType.connectionTimeout;
@@ -220,23 +210,95 @@ class AuthController extends GetxController {
     }
   }
 
-  String _networkMessage(DioException error) => switch (error.type) {
-    DioExceptionType.connectionError =>
-      'API inaccessible. Vérifiez que ./dev.sh est démarré.',
-    DioExceptionType.connectionTimeout || DioExceptionType.receiveTimeout =>
-      'Le serveur met trop de temps à répondre.',
-    _ => 'Vérifiez votre connexion et vos identifiants.',
-  };
+  Future<void> _openSession(Map<String, dynamic> data) async {
+    await api.saveTokens(data);
+    final merchantId = data['active_merchant_id']?.toString();
+    await _cacheAccountId();
+    if (merchantId != null && merchantId.isNotEmpty) {
+      api.selectMerchant(merchantId);
+      await _rememberOffline();
+    }
+    // Sans boutique, l’accueil propose « Créer ma boutique ».
+    isRegister.value = false;
+    await _goHome();
+  }
+
+  /// Ouvre la session, ou crée le compte, avec un jeton Google ou Facebook.
+  Future<void> socialSignIn(SocialProvider provider, SocialToken token) async {
+    if (busy.value) return;
+    busy.value = true;
+    errorMessage.value = '';
+    noInternet.value = false;
+    // Pas de mot de passe : ce compte n’a pas de connexion hors ligne.
+    _credentials = null;
+    String? phone;
+    try {
+      while (true) {
+        try {
+          final response = await api.dio.post<Map<String, dynamic>>(
+            '/auth/social/${provider.name}',
+            data: {...token, 'phone': ?phone},
+          );
+          await _openSession(response.data!);
+          return;
+        } on DioException catch (error) {
+          final details = error.response?.data;
+          final code = details is Map ? details['code'] : null;
+          final status = error.response?.statusCode;
+          final refused = phone != null && (status == 400 || status == 409);
+          if (code != 'phone_required' && !refused) rethrow;
+          phone = await askSocialPhone(
+            error: refused ? ApiClient.messageOf(error) : null,
+          );
+          if (phone == null) return;
+        }
+      }
+    } on DioException catch (error) {
+      errorMessage.value = ApiClient.messageOf(error);
+      noInternet.value =
+          error.type == DioExceptionType.connectionError ||
+          error.type == DioExceptionType.connectionTimeout;
+    } catch (_) {
+      errorMessage.value = 'La connexion a échoué. Réessayez.';
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  /// Services rattachés au compte, ou `null` s’ils n’ont pas pu être lus.
+  Future<Set<String>?> socialProviders() async {
+    try {
+      final response = await api.dio.get<Map<String, dynamic>>('/me/social');
+      return {...(response.data!['providers'] as List).cast<String>()};
+    } on DioException {
+      return null;
+    }
+  }
+
+  /// Rattache un service au compte. Renvoie une erreur ou `null`.
+  Future<String?> linkSocial(SocialProvider provider, SocialToken token) =>
+      _call(
+        () => api.dio.post<void>('/me/social/${provider.name}', data: token),
+      );
+
+  Future<String?> unlinkSocial(SocialProvider provider) =>
+      _call(() => api.dio.delete<void>('/me/social/${provider.name}'));
 
   /// Crée la boutique sur le serveur à l’envoi du dossier. Renvoie une
   /// erreur, ou `null` une fois la boutique ouverte dans la session.
   Future<String?> createMerchant(String name) async {
     try {
-      final response = await api.dio.post<Map<String, dynamic>>(
-        '/merchants',
-        data: {'name': name.trim()},
-      );
-      final merchantId = response.data?['id']?.toString();
+      // Un envoi interrompu a pu déjà créer la boutique : ne pas la doubler.
+      final owned = (await api.dio.get<List<dynamic>>('/me/merchants')).data
+          ?.firstWhereOrNull((row) => (row as Map)['role'] == 'owner');
+      var merchantId = (owned as Map?)?['merchant']?['id']?.toString();
+      if (merchantId == null) {
+        final response = await api.dio.post<Map<String, dynamic>>(
+          '/merchants',
+          data: {'name': name.trim()},
+        );
+        merchantId = response.data?['id']?.toString();
+      }
       if (merchantId == null || merchantId.isEmpty) {
         return 'Réponse du serveur invalide. Réessayez.';
       }
@@ -250,10 +312,7 @@ class AuthController extends GetxController {
       await _rememberOffline();
       return null;
     } on DioException catch (error) {
-      final detail = error.response?.data is Map
-          ? (error.response?.data as Map)['detail']?.toString()
-          : null;
-      return detail ?? 'Boutique impossible à créer. Vérifiez votre connexion.';
+      return ApiClient.messageOf(error);
     }
   }
 
@@ -319,16 +378,27 @@ class AuthController extends GetxController {
     }
   }
 
-  /// Message affiché quand la modification passe par le serveur.
-  static const serverOnly =
-      'Cette modification sera disponible une fois le serveur branché.';
-
   /// Modifie le nom et l’adresse de la boutique. Renvoie une erreur ou `null`.
   Future<String?> updateShop({
     required String name,
     required String address,
   }) async {
-    if (!ApiClient.localOnlyMode) return serverOnly;
+    if (!ApiClient.localOnlyMode) {
+      try {
+        await api.dio.patch<void>(
+          api.merchantPath,
+          data: {'name': name.trim(), 'address': address.trim()},
+        );
+      } on DioException catch (error) {
+        return ApiClient.messageOf(error);
+      }
+      final accountId = await api.accountId;
+      if (accountId != null) {
+        await api.offlineAccounts.renameMerchant(accountId, name.trim());
+      }
+      await Get.find<RemoteDataController>().loadFromServer();
+      return null;
+    }
     final cleanName = name.trim();
     final remote = Get.find<RemoteDataController>();
     final changed =
@@ -351,7 +421,14 @@ class AuthController extends GetxController {
     String currentPassword = '',
     String newPassword = '',
   }) async {
-    if (!ApiClient.localOnlyMode) return serverOnly;
+    if (!ApiClient.localOnlyMode) {
+      return _updateServerAccount(
+        fullName.trim(),
+        phone.trim(),
+        currentPassword,
+        newPassword,
+      );
+    }
     final accounts = api.offlineAccounts;
     final profile = await api.localProfile();
     final oldPhone = profile['user_phone'] ?? '';
@@ -379,6 +456,86 @@ class AuthController extends GetxController {
     remote.activeUserName.value = fullName.trim();
     remote.activeUserPhone.value = newPhone;
     return null;
+  }
+
+  Future<String?> _updateServerAccount(
+    String fullName,
+    String phone,
+    String currentPassword,
+    String newPassword,
+  ) async {
+    final remote = Get.find<RemoteDataController>();
+    final oldPhone = remote.activeUserPhone.value;
+    final Map<String, dynamic> user;
+    try {
+      final response = await api.dio.patch<Map<String, dynamic>>(
+        '/me',
+        data: {
+          'full_name': fullName,
+          if (phone.isNotEmpty) 'phone': phone,
+          if (currentPassword.isNotEmpty) 'current_password': currentPassword,
+          if (newPassword.isNotEmpty) 'password': newPassword,
+        },
+      );
+      user = (response.data!['user'] as Map).cast<String, dynamic>();
+    } on DioException catch (error) {
+      return ApiClient.messageOf(error);
+    }
+    final newPhone = (user['phone'] ?? '').toString();
+    // La connexion hors ligne suit le téléphone et le mot de passe.
+    final accounts = api.offlineAccounts;
+    final accountId = await api.accountId;
+    final merchantId = await api.merchantId;
+    if (newPassword.isNotEmpty && accountId != null) {
+      await accounts.forgetAccount(accountId);
+      if (merchantId != null) {
+        await accounts.remember(
+          identifier: newPhone.isEmpty ? '${user['email']}' : newPhone,
+          password: newPassword,
+          account: (
+            accountId: accountId,
+            merchantId: merchantId,
+            merchantName: remote.activeMerchantName.value,
+          ),
+        );
+      }
+    } else if (oldPhone.isNotEmpty && newPhone != oldPhone) {
+      await accounts.changeIdentifier(oldPhone, newPhone);
+    }
+    await remote.loadFromServer();
+    return null;
+  }
+
+  /// Demande un code de réinitialisation. Renvoie une erreur ou `null`.
+  Future<String?> requestPasswordCode(String identifier) =>
+      _resetCall('/auth/password/forgot', {'identifier': identifier.trim()});
+
+  /// Choisit un nouveau mot de passe avec le code reçu.
+  Future<String?> resetPassword({
+    required String identifier,
+    required String code,
+    required String password,
+  }) async {
+    final error = await _resetCall('/auth/password/reset', {
+      'identifier': identifier.trim(),
+      'code': code.trim(),
+      'password': password,
+    });
+    // L’ancien mot de passe ne doit plus ouvrir la boutique hors ligne.
+    if (error == null) await api.offlineAccounts.forget(identifier);
+    return error;
+  }
+
+  Future<String?> _resetCall(String path, Map<String, String> data) =>
+      _call(() => api.dio.post<void>(path, data: data));
+
+  Future<String?> _call(Future<void> Function() request) async {
+    try {
+      await request();
+      return null;
+    } on DioException catch (error) {
+      return ApiClient.messageOf(error);
+    }
   }
 
   Future<void> _openLocalShop() async {

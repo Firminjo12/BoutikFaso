@@ -5,9 +5,17 @@ import '../../../core/navigation/app_navigation.dart';
 import '../../../core/routes/app_routes.dart';
 import '../../../core/widgets/mockup_widgets.dart';
 import '../../shop/controllers/shop_controller.dart';
+import '../../shop/shop_access.dart';
 
 class MenuView extends StatelessWidget {
   const MenuView({super.key});
+
+  static const _products = (
+    Icons.inventory_2_outlined,
+    'Produits',
+    'Consulter les prix et les quantités',
+    AppRoutes.products,
+  );
 
   static const _items = [
     (
@@ -50,6 +58,7 @@ class MenuView extends StatelessWidget {
 
   /// Clients, dépenses et rapports attendent la validation de la boutique.
   static bool _open(String route) {
+    if (!ShopAccess.opens(route)) return false;
     if (!Get.isRegistered<ShopController>()) return true;
     final shop = Get.find<ShopController>();
     if (shop.status.value == null || shop.salesOpen) return true;
@@ -71,7 +80,11 @@ class MenuView extends StatelessWidget {
           style: Theme.of(context).textTheme.headlineSmall,
         ),
         const SizedBox(height: 16),
-        for (final (icon, title, subtitle, route) in _items)
+        for (final (icon, title, subtitle, route) in [
+          // Sans l’onglet Stock, les produits s’ouvrent d’ici.
+          if (!ShopAccess.opens(AppRoutes.stock)) _products,
+          ..._items,
+        ])
           if (_open(route))
             LinkCard(
               icon: icon,

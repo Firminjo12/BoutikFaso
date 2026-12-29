@@ -1,9 +1,7 @@
 import 'dart:async';
 
-import 'package:dio/dio.dart';
 import 'package:get/get.dart';
 
-import '../../../core/api/api_client.dart';
 import '../../../core/api/remote_data_controller.dart';
 import '../../../core/api/offline_sync_service.dart';
 import '../../products/controllers/products_controller.dart';
@@ -30,7 +28,10 @@ class StockController extends GetxController {
 
   int get todayEntryUnits => _todayUnits(StockMovementType.entry);
 
-  int get todayExitUnits => _todayUnits(StockMovementType.exit);
+  /// Une vente annulée ne compte plus comme une sortie.
+  int get todayExitUnits =>
+      _todayUnits(StockMovementType.exit) -
+      _todayUnits(StockMovementType.reversal);
 
   int get todayLossUnits => _todayUnits(StockMovementType.loss);
 
@@ -47,9 +48,14 @@ class StockController extends GetxController {
         .fold(0, (total, movement) => total + movement.quantity);
   }
 
-  int get exitUnits => movements
-      .where((movement) => movement.type == StockMovementType.exit)
-      .fold(0, (total, movement) => total + movement.quantity);
+  int get exitUnits => movements.fold(
+    0,
+    (total, movement) => switch (movement.type) {
+      StockMovementType.exit => total + movement.quantity,
+      StockMovementType.reversal => total - movement.quantity,
+      _ => total,
+    },
+  );
 
   int get lossUnits => movements
       .where((movement) => movement.type == StockMovementType.loss)
@@ -75,7 +81,9 @@ class StockController extends GetxController {
     return switch (selectedFilter.value) {
       StockMovementFilter.all => true,
       StockMovementFilter.entries => movement.type == StockMovementType.entry,
-      StockMovementFilter.exits => movement.type == StockMovementType.exit,
+      StockMovementFilter.exits =>
+        movement.type == StockMovementType.exit ||
+            movement.type == StockMovementType.reversal,
       StockMovementFilter.losses => movement.type == StockMovementType.loss,
     };
   }).toList();
@@ -93,15 +101,16 @@ class StockController extends GetxController {
     if (index == -1) return false;
     final product = productsController.products[index];
     final delta = switch (type) {
-      StockMovementType.entry => quantity,
+      StockMovementType.entry || StockMovementType.reversal => quantity,
       StockMovementType.exit || StockMovementType.loss => -quantity,
     };
     if (!productsController.adjustProductStock(productId, delta)) return false;
 
+    final operationId = Get.find<OfflineSyncService>().createOperationId();
     movements.insert(
       0,
       StockMovement(
-        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        id: operationId,
         productId: productId,
         productName: product.name,
         type: type,
@@ -110,51 +119,30 @@ class StockController extends GetxController {
         note: note.trim(),
       ),
     );
-    unawaited(_persistMovement(productId, type, quantity, note));
+    unawaited(_persistMovement(operationId, productId, type, quantity, note));
     return true;
   }
 
   Future<void> _persistMovement(
+    String operationId,
     String productId,
     StockMovementType type,
     int quantity,
     String note,
   ) async {
+    // Le produit peut être en cours de création.
+    final id = await productsController.ensureRemoteProduct(productId);
     try {
-      await ApiClient.instance.dio.post<void>(
-        '${ApiClient.instance.merchantPath}/stock/movements',
-        data: {
-          'product_id': productId,
-          'movement_type': switch (type) {
-            StockMovementType.entry => 'entry',
-            StockMovementType.exit => 'exit',
-            StockMovementType.loss => 'loss',
-          },
-          'quantity': quantity,
-          'note': note.trim(),
-        },
-      );
-      await Get.find<RemoteDataController>().loadFromServer();
-    } on DioException catch (e) {
-      if (e.response == null) {
-        await Get.find<OfflineSyncService>().enqueue('stock.movement', {
-          'product_id': productId,
-          'movement_type': switch (type) {
-            StockMovementType.entry => 'entry',
-            StockMovementType.exit => 'exit',
-            StockMovementType.loss => 'loss',
-          },
-          'quantity': quantity,
-          'note': note.trim().isEmpty ? null : note.trim(),
-        });
-        return;
-      }
-      final data = e.response?.data;
-      Get.snackbar(
-        'Mouvement non enregistré',
-        data is Map ? '${data['detail']}' : e.message ?? 'Erreur serveur.',
-      );
-      await Get.find<RemoteDataController>().loadFromServer();
+      final sent = await Get.find<OfflineSyncService>().send('stock.movement', {
+        'product_id': id ?? productId,
+        'movement_type': type.name,
+        'quantity': quantity,
+        'note': note.trim().isEmpty ? null : note.trim(),
+      }, operationId: operationId);
+      if (sent.queued) return;
+    } on SyncRefused catch (e) {
+      Get.snackbar('Mouvement non enregistré', e.message);
     }
+    await Get.find<RemoteDataController>().loadFromServer();
   }
 }

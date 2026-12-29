@@ -199,7 +199,7 @@ void main() {
     expect(Get.currentRoute, AppRoutes.auth);
 
     Future<void> register(String name, String phone, String shop) async {
-      await _tap(tester, 'Créer un compte');
+      await _tap(tester, 'Inscrivez-vous');
       final fields = find.byType(TextFormField);
       await tester.enterText(fields.at(0), name);
       await tester.enterText(fields.at(1), phone);

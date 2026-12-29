@@ -1,0 +1,5 @@
+# Lu par « flutter run -d chrome ». Port fixe : Google et Facebook n’acceptent
+# que des adresses déclarées dans leurs consoles.
+server:
+  host: localhost
+  port: 5000

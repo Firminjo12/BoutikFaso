@@ -64,7 +64,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tap('Créer un compte');
+    await tap('Inscrivez-vous');
     await fill(['Issa Ouédraogo', '70 12 34 56', 'Boutique2026!']);
     await tap('Créer mon compte');
     expect(Get.currentRoute, AppRoutes.home);
@@ -73,11 +73,11 @@ void main() {
 
     // Le même téléphone ne peut pas créer un deuxième compte.
     await logout();
-    await tap('Créer un compte');
+    await tap('Inscrivez-vous');
     await fill(['Autre', '+226 70 12 34 56', 'Autre2026!']);
     await tap('Créer mon compte');
     expect(find.textContaining('Un compte existe déjà'), findsOneWidget);
-    await tap('J’ai déjà un compte');
+    await tap('Connectez-vous');
     await fill(['70123456', 'Boutique2026!']);
     await tap('Se connecter');
     expect(Get.currentRoute, AppRoutes.home);

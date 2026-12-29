@@ -52,7 +52,7 @@ void main() {
   }
 
   Future<void> register(WidgetTester tester) async {
-    await tap(tester, 'Créer un compte');
+    await tap(tester, 'Inscrivez-vous');
     final fields = find.byType(TextFormField);
     await tester.enterText(fields.at(0), 'Issa Ouédraogo');
     await tester.enterText(fields.at(1), '70 12 34 56');

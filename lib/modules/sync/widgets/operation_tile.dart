@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
 
+import '../../../core/api/offline_sync_service.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/mockup_widgets.dart';
 
@@ -30,8 +32,42 @@ class OperationTile extends StatelessWidget {
               ? 'Confirmée par le serveur'
               : 'Enregistrée sur cet appareil'),
       trailing: amount == null ? '' : formatFcfa(amount),
+      onTap: message == null || confirmed ? null : () => _confirmDiscard(),
     );
   }
+
+  /// Une opération refusée se renvoie avec « Réessayer », ou s’abandonne ici.
+  Future<void> _confirmDiscard() => Get.dialog<void>(
+    MockupDialog(
+      children: [
+        AppNotice(
+          title: 'Refusée par le serveur',
+          message: operation['message'].toString(),
+          kind: AppNoticeKind.error,
+        ),
+        const SizedBox(height: 16),
+        const Text(
+          'Si vous l’abandonnez, elle ne sera jamais envoyée au serveur et '
+          'disparaîtra de cet appareil.',
+        ),
+        const SizedBox(height: 24),
+        FilledButton(
+          onPressed: () {
+            Get.back<void>();
+            Get.find<OfflineSyncService>().discard(
+              operation['operation_id'].toString(),
+            );
+          },
+          child: const Text('L’abandonner'),
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton(
+          onPressed: () => Get.back<void>(),
+          child: const Text('La garder'),
+        ),
+      ],
+    ),
+  );
 
   String get _title => switch (operation['operation_type']) {
     'sale.create' => 'Vente',

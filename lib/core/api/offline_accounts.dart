@@ -120,6 +120,16 @@ class OfflineAccounts {
     if (accounts.remove(_normalize(identifier)) != null) await _write(accounts);
   }
 
+  /// Retire toutes les entrées d’un compte, par exemple après un changement
+  /// de mot de passe.
+  Future<void> forgetAccount(String accountId) async {
+    final accounts = await _read();
+    accounts.removeWhere(
+      (_, record) => record is Map && record['account_id'] == accountId,
+    );
+    await _write(accounts);
+  }
+
   Future<Map<String, dynamic>> _read() async {
     final raw = await _storage.read(key: _key);
     if (raw == null || raw.isEmpty) return {};

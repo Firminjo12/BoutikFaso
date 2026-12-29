@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:get/get.dart';
+import 'package:get/get.dart' hide FormData, MultipartFile;
 
 import '../../../core/api/api_client.dart';
 import '../../../core/api/offline_sync_service.dart';
@@ -13,7 +15,7 @@ import '../models/shop_application.dart';
 
 /// État de la boutique du compte et dossier de création (KYC).
 ///
-/// Sans serveur, la décision de l’administrateur est simulée depuis l’accueil.
+/// En mode démonstration, la décision de l’administrateur est simulée depuis l’accueil.
 class ShopController extends GetxService {
   /// `null` tant que le compte n’est pas lu.
   final status = Rxn<ShopStatus>();
@@ -50,6 +52,75 @@ class ShopController extends GetxService {
 
   /// Lit l’état de la boutique et le dossier en cours du compte connecté.
   Future<void> load() async {
+    await _readProfile();
+    if (ApiClient.localOnlyMode) return;
+    final merchantId = await _api.merchantId ?? '';
+    if (merchantId.isEmpty) {
+      await _api.updateLocalProfile({'shop_status': ShopStatus.none.name});
+      return _readProfile();
+    }
+    try {
+      final response = await _api.dio.get<dynamic>('/merchants/$merchantId');
+      final shop = response.data;
+      if (shop is Map) {
+        await applyServer(shop.cast<String, dynamic>(), const {});
+      }
+    } on DioException {
+      // Sans Internet, le dernier état connu reste affiché.
+    }
+  }
+
+  /// Reprend l’état donné par le serveur et le garde pour le hors ligne.
+  /// [dossier] : réservé au propriétaire, vide pour les autres rôles.
+  Future<void> applyServer(
+    Map<String, dynamic> shop,
+    Map<String, dynamic> dossier,
+  ) async {
+    final next = ShopStatus.parse(shop['status']?.toString());
+    if (next == null) return;
+    final before = status.value;
+    String text(Map<String, dynamic> from, String key) =>
+        (from[key] ?? '').toString();
+    final reviewed = text(shop, 'reviewed_at');
+    await _api.updateLocalProfile({
+      'merchant_name': text(shop, 'name'),
+      'merchant_address': text(shop, 'address'),
+      'shop_status': next.name,
+      'shop_submitted_at': text(shop, 'submitted_at'),
+      'shop_validated_at': next == ShopStatus.validated ? reviewed : '',
+      'shop_rejected_at': next == ShopStatus.rejected ? reviewed : '',
+      'shop_changes_pending': '${shop['changes_pending'] == true}',
+      if (dossier.isNotEmpty) ...{
+        'shop_rejection_title': text(dossier, 'rejection_title'),
+        'shop_rejection_reason': text(dossier, 'rejection_reason'),
+      },
+    });
+    await _readProfile();
+    // Dossier refusé : garder les corrections déjà saisies sur l’appareil.
+    if (dossier.isNotEmpty &&
+        next != ShopStatus.none &&
+        (next != ShopStatus.rejected || application.value.name.isEmpty)) {
+      application.value = application.value.copyWith(
+        name: text(dossier, 'name'),
+        activity: text(dossier, 'activity'),
+        phone: ShopRules.formatPhone(text(dossier, 'phone')),
+        city: text(dossier, 'city'),
+        district: text(dossier, 'district'),
+        landmark: text(dossier, 'landmark'),
+      );
+    }
+    if (before != ShopStatus.pending) return;
+    // Décision reçue pendant l’attente, sans interrompre une saisie ailleurs.
+    const waiting = {AppRoutes.home, AppRoutes.shopSubmitted, AppRoutes.myShop};
+    if (!waiting.contains(Get.currentRoute)) return;
+    if (next == ShopStatus.validated) {
+      Get.offAllNamed<void>(AppRoutes.shopValidated);
+    } else if (next == ShopStatus.rejected) {
+      Get.offAllNamed<void>(AppRoutes.home);
+    }
+  }
+
+  Future<void> _readProfile() async {
     final profile = await _api.localProfile();
     final hasShop =
         (profile['merchant_name'] ?? '').isNotEmpty ||
@@ -59,14 +130,18 @@ class ShopController extends GetxService {
     status.value =
         ShopStatus.parse(profile['shop_status']) ??
         (hasShop ? ShopStatus.validated : ShopStatus.none);
-    submittedAt.value = DateTime.tryParse(profile['shop_submitted_at'] ?? '');
-    validatedAt.value = DateTime.tryParse(profile['shop_validated_at'] ?? '');
-    rejectedAt.value = DateTime.tryParse(profile['shop_rejected_at'] ?? '');
+    submittedAt.value = _date(profile['shop_submitted_at']);
+    validatedAt.value = _date(profile['shop_validated_at']);
+    rejectedAt.value = _date(profile['shop_rejected_at']);
     rejectionTitle.value = profile['shop_rejection_title'] ?? '';
     rejectionReason.value = profile['shop_rejection_reason'] ?? '';
     changesPending.value = profile['shop_changes_pending'] == 'true';
     application.value = await _readDraft(profile);
   }
+
+  /// Le serveur date en temps universel, l’écran à l’heure de l’appareil.
+  static DateTime? _date(String? value) =>
+      DateTime.tryParse(value ?? '')?.toLocal();
 
   /// Oublie le compte précédent à la déconnexion.
   void clear() {
@@ -217,12 +292,14 @@ class ShopController extends GetxService {
     }
     busy.value = true;
     try {
-      if (!ApiClient.localOnlyMode && ((await _api.merchantId) ?? '').isEmpty) {
-        // Pas encore de service de vérification : la boutique est créée sur
-        // le serveur et la décision reste simulée sur l’appareil.
-        final error = await Get.find<AuthController>().createMerchant(
-          draft.name,
-        );
+      if (!ApiClient.localOnlyMode) {
+        if (((await _api.merchantId) ?? '').isEmpty) {
+          final error = await Get.find<AuthController>().createMerchant(
+            draft.name,
+          );
+          if (error != null) return error;
+        }
+        final error = await _sendDossier(draft);
         if (error != null) return error;
       }
       final now = DateTime.now();
@@ -252,9 +329,47 @@ class ShopController extends GetxService {
       rejectionReason.value = '';
       _showShop(draft);
       Get.offAllNamed<void>(AppRoutes.shopSubmitted);
+      if (!ApiClient.localOnlyMode &&
+          Get.isRegistered<RemoteDataController>()) {
+        // Le catalogue vient de s’ouvrir : lire les catégories par défaut.
+        unawaited(Get.find<RemoteDataController>().loadFromServer());
+      }
       return null;
     } finally {
       busy.value = false;
+    }
+  }
+
+  /// Envoie le dossier et ses photos. Renvoie une erreur, ou `null`.
+  Future<String?> _sendDossier(ShopApplication draft) async {
+    MultipartFile photo(Uint8List bytes, String name) =>
+        MultipartFile.fromBytes(bytes, filename: '$name.png');
+    try {
+      await _api.dio.put<void>(
+        '/merchants/${await _api.merchantId}/application',
+        data: FormData.fromMap({
+          'name': draft.name,
+          'activity': draft.activity,
+          'phone': draft.phone,
+          'city': draft.city,
+          'district': draft.district,
+          'landmark': draft.landmark,
+          'cnib_number': draft.cnibNumber,
+          'cnib_name': draft.cnibName,
+          if (draft.storefront case final bytes?)
+            'storefront': photo(bytes, 'devanture'),
+          'recto': photo(draft.recto!, 'recto'),
+          'verso': photo(draft.verso!, 'verso'),
+        }),
+        // Trois photos sur un réseau mobile lent.
+        options: Options(
+          sendTimeout: const Duration(minutes: 3),
+          receiveTimeout: const Duration(minutes: 1),
+        ),
+      );
+      return null;
+    } on DioException catch (error) {
+      return ApiClient.messageOf(error);
     }
   }
 

@@ -7,12 +7,9 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'offline_accounts.dart';
 
 class ApiClient {
-  /// L’application reste utilisable sans service distant pendant la phase
-  /// frontend. Passer `--dart-define=LOCAL_ONLY_MODE=false` pour activer l’API.
-  static const bool localOnlyMode = bool.fromEnvironment(
-    'LOCAL_ONLY_MODE',
-    defaultValue: true,
-  );
+  /// Démonstration sans serveur : `./dev.sh --local`. Les tests l’activent dans
+  /// `test/flutter_test_config.dart`.
+  static bool localOnlyMode = const bool.fromEnvironment('LOCAL_ONLY_MODE');
 
   ApiClient._() {
     dio = Dio(
@@ -49,7 +46,8 @@ class ApiClient {
               refresh == null ||
               request.extra['didRefresh'] == true ||
               request.path.endsWith('/auth/refresh') ||
-              request.path.endsWith('/auth/login')) {
+              request.path.endsWith('/auth/login') ||
+              request.path.contains('/auth/social/')) {
             handler.next(error);
             return;
           }
@@ -59,9 +57,7 @@ class ApiClient {
             if (token != null && sent != 'Bearer $token') {
               // Un autre appel a déjà renouvelé la session : on rejoue
               // simplement la requête avec le jeton courant.
-              request.extra['didRefresh'] = true;
-              final retried = await dio.fetch<dynamic>(request);
-              handler.resolve(retried);
+              handler.resolve(await _replay(request));
               return;
             }
             final refreshed = await _refreshSession(refresh);
@@ -69,15 +65,30 @@ class ApiClient {
               handler.next(error);
               return;
             }
-            request.extra['didRefresh'] = true;
-            final retried = await dio.fetch<dynamic>(request);
-            handler.resolve(retried);
+            handler.resolve(await _replay(request));
           } on DioException catch (retryError) {
             handler.next(retryError);
           }
         },
       ),
     );
+  }
+
+  Future<Response<dynamic>> _replay(RequestOptions request) {
+    request.extra['didRefresh'] = true;
+    final data = request.data;
+    // Un formulaire avec photos ne peut être envoyé qu’une fois.
+    if (data is FormData) request.data = data.clone();
+    return dio.fetch<dynamic>(request);
+  }
+
+  /// Message du serveur, sinon une phrase compréhensible.
+  static String messageOf(DioException error) {
+    final data = error.response?.data;
+    if (data is Map && data['detail'] != null) return data['detail'].toString();
+    return error.response == null
+        ? 'Serveur injoignable. Vérifiez votre connexion Internet.'
+        : 'Le serveur a rencontré une erreur. Réessayez.';
   }
 
   static const _accessKey = 'boutik_faso.access_token';

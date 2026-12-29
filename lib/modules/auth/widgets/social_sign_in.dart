@@ -1,33 +1,85 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../core/api/api_client.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/mockup_widgets.dart';
+import '../services/google_button_stub.dart'
+    if (dart.library.js_interop) '../services/google_button_web.dart';
+import '../services/social_auth.dart';
 
-enum SocialProvider {
-  google('Google'),
-  facebook('Facebook');
-
-  const SocialProvider(this.label);
-
-  final String label;
+/// Ouvre la fenêtre du fournisseur et passe son jeton à [onToken]. Un échec
+/// ou un service indisponible est expliqué plutôt qu’ignoré.
+Future<void> _signIn(
+  SocialProvider provider,
+  void Function(SocialToken token) onToken,
+) async {
+  final auth = SocialAuth.instance;
+  if (!auth.isAvailable(provider)) {
+    Get.snackbar(
+      'Connexion avec ${provider.label}',
+      ApiClient.localOnlyMode
+          ? 'Elle sera disponible une fois le serveur branché. Utilisez '
+                'votre téléphone et votre mot de passe en attendant.'
+          : 'Elle n’est pas encore proposée sur cet appareil. Utilisez '
+                'votre téléphone et votre mot de passe.',
+    );
+    return;
+  }
+  try {
+    final token = await auth.signIn(provider);
+    if (token != null) onToken(token);
+  } on SocialFailure catch (failure) {
+    Get.snackbar('Connexion avec ${provider.label}', failure.message);
+  }
 }
 
-/// « ou », puis « Continuer avec Google » et « Continuer avec Facebook ».
-///
-/// Sans serveur, la connexion par un compte Google ou Facebook ne peut pas
-/// être vérifiée : le bouton l’annonce au lieu de faire semblant.
-class SocialSignInButtons extends StatelessWidget {
-  const SocialSignInButtons({required this.enabled, super.key});
+/// Dans un navigateur, le jeton Google arrive par le bouton officiel.
+mixin _GoogleWebTokens<T extends StatefulWidget> on State<T> {
+  StreamSubscription<SocialToken>? _googleTokens;
+
+  void onGoogleToken(SocialToken token);
+
+  @override
+  void initState() {
+    super.initState();
+    final auth = SocialAuth.instance..prepare();
+    if (auth.usesGoogleButton) {
+      _googleTokens = auth.googleTokens.listen(onGoogleToken);
+    }
+  }
+
+  @override
+  void dispose() {
+    _googleTokens?.cancel();
+    super.dispose();
+  }
+}
+
+/// « ou », puis deux boutons ronds : Facebook et Google.
+class SocialSignInButtons extends StatefulWidget {
+  const SocialSignInButtons({
+    required this.enabled,
+    required this.onToken,
+    super.key,
+  });
 
   final bool enabled;
+  final void Function(SocialProvider provider, SocialToken token) onToken;
 
-  static void _unavailable(SocialProvider provider) => Get.snackbar(
-    'Connexion avec ${provider.label}',
-    'Elle sera disponible une fois le serveur branché. Utilisez votre '
-        'téléphone et votre mot de passe en attendant.',
-  );
+  @override
+  State<SocialSignInButtons> createState() => _SocialSignInButtonsState();
+}
+
+class _SocialSignInButtonsState extends State<SocialSignInButtons>
+    with _GoogleWebTokens {
+  @override
+  void onGoogleToken(SocialToken token) {
+    if (widget.enabled) widget.onToken(SocialProvider.google, token);
+  }
 
   @override
   Widget build(BuildContext context) => Column(
@@ -49,30 +101,204 @@ class SocialSignInButtons extends StatelessWidget {
           ],
         ),
       ),
-      for (final provider in SocialProvider.values) ...[
-        OutlinedButton(
-          style: OutlinedButton.styleFrom(foregroundColor: AppColors.text),
-          onPressed: enabled ? () => _unavailable(provider) : null,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              switch (provider) {
+      Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          _RoundButton(
+            provider: SocialProvider.facebook,
+            onTap: widget.enabled
+                ? () => _signIn(
+                    SocialProvider.facebook,
+                    (token) => widget.onToken(SocialProvider.facebook, token),
+                  )
+                : null,
+          ),
+          const SizedBox(width: 16),
+          if (SocialAuth.instance.usesGoogleButton)
+            SizedBox.square(
+              dimension: 48,
+              child: Center(child: googleWebButton(48, icon: true)),
+            )
+          else
+            _RoundButton(
+              provider: SocialProvider.google,
+              onTap: widget.enabled
+                  ? () => _signIn(
+                      SocialProvider.google,
+                      (token) => widget.onToken(SocialProvider.google, token),
+                    )
+                  : null,
+            ),
+        ],
+      ),
+    ],
+  );
+}
+
+/// « Continuer avec Google » sur toute la largeur : rattacher un service
+/// au compte, dans les paramètres.
+class SocialButton extends StatefulWidget {
+  const SocialButton({
+    required this.provider,
+    required this.enabled,
+    required this.onToken,
+    super.key,
+  });
+
+  final SocialProvider provider;
+  final bool enabled;
+  final void Function(SocialToken token) onToken;
+
+  @override
+  State<SocialButton> createState() => _SocialButtonState();
+}
+
+class _SocialButtonState extends State<SocialButton> with _GoogleWebTokens {
+  bool get _officialGoogle =>
+      widget.provider == SocialProvider.google &&
+      SocialAuth.instance.usesGoogleButton;
+
+  @override
+  void onGoogleToken(SocialToken token) {
+    if (_officialGoogle && widget.enabled) widget.onToken(token);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_officialGoogle) {
+      return LayoutBuilder(
+        builder: (context, constraints) =>
+            Center(child: googleWebButton(constraints.maxWidth)),
+      );
+    }
+    return OutlinedButton(
+      style: OutlinedButton.styleFrom(foregroundColor: AppColors.text),
+      onPressed: widget.enabled
+          ? () => _signIn(widget.provider, widget.onToken)
+          : null,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          switch (widget.provider) {
+            SocialProvider.google => const _GoogleLogo(),
+            SocialProvider.facebook => const _FacebookLogo(),
+          },
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              'Continuer avec ${widget.provider.label}',
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Premier passage par Google ou Facebook : le serveur demande le téléphone
+/// du compte. Renvoie le numéro, ou `null` si l’utilisateur renonce.
+Future<String?> askSocialPhone({String? error}) =>
+    Get.dialog<String>(_PhoneDialog(error: error), barrierDismissible: false);
+
+class _PhoneDialog extends StatefulWidget {
+  const _PhoneDialog({this.error});
+
+  final String? error;
+
+  @override
+  State<_PhoneDialog> createState() => _PhoneDialogState();
+}
+
+class _PhoneDialogState extends State<_PhoneDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _phone = TextEditingController();
+
+  @override
+  void dispose() {
+    _phone.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (_formKey.currentState!.validate()) {
+      Get.back<String>(result: _phone.text.trim());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => MockupDialog(
+    children: [
+      Text('Votre téléphone', style: Theme.of(context).textTheme.titleLarge),
+      const SizedBox(height: 8),
+      const Text(
+        'Il identifie votre compte BoutikFaso et permet de vous joindre.',
+        style: TextStyle(color: AppColors.muted, fontSize: 14),
+      ),
+      if (widget.error case final error?) ...[
+        const SizedBox(height: 12),
+        Text(error, style: const TextStyle(color: AppColors.error)),
+      ],
+      const SizedBox(height: 16),
+      Form(
+        key: _formKey,
+        child: LabeledField(
+          label: 'Téléphone',
+          child: TextFormField(
+            controller: _phone,
+            autofocus: true,
+            keyboardType: TextInputType.phone,
+            decoration: const InputDecoration(hintText: '+226 70 12 34 56'),
+            validator: (value) =>
+                (value ?? '').replaceAll(RegExp(r'\D'), '').length < 8
+                ? 'Numéro incomplet : 8 chiffres attendus.'
+                : null,
+            onFieldSubmitted: (_) => _submit(),
+          ),
+        ),
+      ),
+      const SizedBox(height: 24),
+      FilledButton(onPressed: _submit, child: const Text('Continuer')),
+      const SizedBox(height: 12),
+      OutlinedButton(
+        onPressed: () => Get.back<String>(),
+        child: const Text('Annuler'),
+      ),
+    ],
+  );
+}
+
+/// Bouton rond au logo du service.
+class _RoundButton extends StatelessWidget {
+  const _RoundButton({required this.provider, required this.onTap});
+
+  final SocialProvider provider;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: 'Continuer avec ${provider.label}',
+    child: Semantics(
+      button: true,
+      label: 'Continuer avec ${provider.label}',
+      child: Material(
+        color: AppColors.surface,
+        shape: const CircleBorder(side: BorderSide(color: AppColors.border)),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox.square(
+            dimension: 48,
+            child: Center(
+              child: switch (provider) {
                 SocialProvider.google => const _GoogleLogo(),
                 SocialProvider.facebook => const _FacebookLogo(),
               },
-              const SizedBox(width: 12),
-              Flexible(
-                child: Text(
-                  'Continuer avec ${provider.label}',
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
-        if (provider != SocialProvider.values.last) const SizedBox(height: 12),
-      ],
-    ],
+      ),
+    ),
   );
 }
 

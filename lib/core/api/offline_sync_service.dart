@@ -6,9 +6,20 @@ import 'package:dio/dio.dart';
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 
+import '../../modules/products/controllers/products_controller.dart';
 import '../../modules/sales/controllers/sales_controller.dart';
 import 'api_client.dart';
 import 'remote_data_controller.dart';
+
+/// Opération refusée par le serveur, avec le motif à afficher.
+class SyncRefused implements Exception {
+  const SyncRefused(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
 
 /// Durable outbox for mutations created while the API is unreachable.
 class OfflineSyncService extends GetxService with WidgetsBindingObserver {
@@ -38,6 +49,9 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
   String? _deviceId;
   bool _running = false;
   bool _syncRequested = false;
+
+  /// L’envoi en attente vient de l’utilisateur : son avancement s’affiche.
+  bool _manualRequested = false;
   Future<void> _queueLock = Future<void>.value();
 
   /// Opérations dont l’effet est déjà présent dans les contrôleurs. Elles ne
@@ -68,9 +82,6 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
 
   Future<String> _queueKey(String merchant) async =>
       'boutik_faso.sync.queue.${await _scopeKey(merchant)}';
-
-  Future<String> _cursorKey(String merchant) async =>
-      'boutik_faso.sync.cursor.${await _scopeKey(merchant)}';
 
   Future<String> _lastSyncKey(String merchant) async =>
       'boutik_faso.sync.last.${await _scopeKey(merchant)}';
@@ -242,6 +253,82 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
     return id;
   }
 
+  /// Envoie une opération tout de suite, ou la met en file sans Internet.
+  ///
+  /// La même clé sert aux deux chemins : si la réponse s’est perdue, le renvoi
+  /// ne crée pas de doublon. L’identifiant rendu est celui de l’objet créé.
+  Future<({String id, bool queued})> send(
+    String operationType,
+    Map<String, dynamic> payload, {
+    String? operationId,
+    DateTime? occurredAt,
+  }) async {
+    final id = operationId ?? _uuid();
+    Future<({String id, bool queued})> queue() async {
+      await enqueue(
+        operationType,
+        payload,
+        operationId: id,
+        occurredAt: occurredAt,
+      );
+      return (id: id, queued: true);
+    }
+
+    // Garder l’ordre : l’opération peut citer un objet encore en file.
+    if (ApiClient.localOnlyMode ||
+        pendingOperations.any((item) => item['status'] == 'pending')) {
+      return queue();
+    }
+    final Map<String, dynamic>? data;
+    try {
+      data = (await _api.dio.post<Map<String, dynamic>>(
+        '/sync/push',
+        data: {
+          'device_id': await deviceId(),
+          'operations': [
+            {
+              'operation_id': id,
+              'idempotency_key': idempotencyKeyFor(id),
+              'operation_type': operationType,
+              'payload': payload,
+              'occurred_at': (occurredAt ?? DateTime.now())
+                  .toUtc()
+                  .toIso8601String(),
+            },
+          ],
+        },
+      )).data;
+    } on DioException catch (error) {
+      if (error.response == null) return queue();
+      throw SyncRefused(ApiClient.messageOf(error));
+    }
+    final result = (data?['results'] as List?)?.firstOrNull as Map?;
+    if (result?['status'] != 'applied' && result?['status'] != 'duplicate') {
+      throw SyncRefused(
+        result?['message']?.toString() ?? 'Opération refusée par le serveur.',
+      );
+    }
+    return (id: result!['entity_id']?.toString() ?? id, queued: false);
+  }
+
+  /// Abandonne une opération refusée : elle ne sera plus envoyée.
+  Future<void> discard(String operationId) async {
+    final merchant = await _api.merchantId;
+    if (merchant == null || merchant.isEmpty) return;
+    await _withQueueLock(() async {
+      final queue = await _readQueue(merchant);
+      queue.removeWhere(
+        (item) =>
+            item['operation_id'] == operationId && item['status'] != 'pending',
+      );
+      await _writeQueue(merchant, queue);
+    });
+    // L’écran reprend les données du serveur, sans cette opération.
+    if (Get.isRegistered<RemoteDataController>()) {
+      await Get.find<RemoteDataController>().loadFromServer();
+    }
+  }
+
   /// État d’une opération confirmée par l’envoi simulé. Elle reste stockée :
   /// sans serveur, la file est la seule copie des données.
   static const confirmedStatus = 'confirmed';
@@ -362,6 +449,7 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
     if (ApiClient.localOnlyMode) return;
     if (_running) {
       _syncRequested = true;
+      if (manual) _manualRequested = syncing.value = true;
       return;
     }
     _running = true;
@@ -471,42 +559,19 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
         }
       }
 
-      var cursor = await _api.storage.read(key: await _cursorKey(merchant));
-      while (true) {
-        final pulled = await _api.dio.get<Map<String, dynamic>>(
-          '/sync/pull',
-          queryParameters: {'cursor': ?cursor, 'limit': 500},
-        );
-        final pullData = pulled.data ?? const <String, dynamic>{};
-        serverChanged =
-            serverChanged ||
-            [
-              'categories',
-              'products',
-              'clients',
-              'sales',
-              'credit_entries',
-              'expenses',
-              'stock_movements',
-            ].any(
-              (key) => (pullData[key] as List<dynamic>? ?? const []).isNotEmpty,
-            );
-        final nextCursor = pullData['next_cursor']?.toString();
-        if (nextCursor == null || nextCursor.isEmpty || nextCursor == cursor) {
-          break;
-        }
-        cursor = nextCursor;
-        await _api.storage.write(
-          key: await _cursorKey(merchant),
-          value: nextCursor,
-        );
-        if (pullData['has_more'] != true) break;
+      if (Get.isRegistered<RemoteDataController>()) {
+        // Reçoit aussi les changements faits sur les autres appareils.
+        await Get.find<RemoteDataController>().refresh(force: serverChanged);
+      }
+      if (Get.isRegistered<ProductsController>()) {
+        await Get.find<ProductsController>().uploadKeptImages({
+          for (final item in confirmed)
+            if (item['operation_type'] == 'product.update')
+              (item['payload'] as Map)['product_id'].toString(),
+        });
       }
       await _saveLastSync(merchant);
       offline.value = false;
-      if (serverChanged && Get.isRegistered<RemoteDataController>()) {
-        unawaited(Get.find<RemoteDataController>().loadFromServer());
-      }
     } on DioException catch (error) {
       final details = error.response?.data;
       offline.value =
@@ -524,8 +589,9 @@ class OfflineSyncService extends GetxService with WidgetsBindingObserver {
       syncing.value = false;
       _running = false;
       if (_syncRequested) {
-        _syncRequested = false;
-        unawaited(syncNow());
+        final manual = _manualRequested;
+        _syncRequested = _manualRequested = false;
+        unawaited(syncNow(manual: manual));
       }
     }
   }

@@ -46,6 +46,27 @@ class ProductImageStore {
     }
   }
 
+  Future<String> get _removedKey async =>
+      'boutik_faso.product_images_removed.${await _api.accountId}.'
+      '${await _api.merchantId}';
+
+  /// Photos retirées sans Internet, encore présentes sur le serveur :
+  /// adresse de la photo par produit.
+  Future<Map<String, String>> readRemoved() async {
+    final raw = await _api.storage.read(key: await _removedKey);
+    if (raw == null) return {};
+    try {
+      return (jsonDecode(raw) as Map).cast<String, String>();
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> writeRemoved(Map<String, String> removed) async =>
+      removed.isEmpty
+      ? _api.storage.delete(key: await _removedKey)
+      : _api.storage.write(key: await _removedKey, value: jsonEncode(removed));
+
   Future<void> delete(String productId) async =>
       _api.storage.delete(key: await _key(productId));
 

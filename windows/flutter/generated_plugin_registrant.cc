@@ -6,9 +6,12 @@
 
 #include "generated_plugin_registrant.h"
 
+#include <facebook_auth_desktop/facebook_auth_desktop_plugin_c_api.h>
 #include <flutter_secure_storage_windows/flutter_secure_storage_windows_plugin.h>
 
 void RegisterPlugins(flutter::PluginRegistry* registry) {
+  FacebookAuthDesktopPluginCApiRegisterWithRegistrar(
+      registry->GetRegistrarForPlugin("FacebookAuthDesktopPluginCApi"));
   FlutterSecureStorageWindowsPluginRegisterWithRegistrar(
       registry->GetRegistrarForPlugin("FlutterSecureStorageWindowsPlugin"));
 }

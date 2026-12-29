@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/material.dart' show DateUtils;
 import 'package:get/get.dart';
 
 import '../../../core/api/api_client.dart';
@@ -64,6 +65,37 @@ class SalesController extends GetxController {
     }
   }
 
+  /// Le propriétaire annule une vente du jour. Simple confort d’affichage :
+  /// c’est le serveur qui décide. Suivi par `Obx`.
+  bool canVoid(Sale sale) =>
+      !ApiClient.localOnlyMode &&
+      Get.find<RemoteDataController>().activeRole.value == 'owner' &&
+      sale.id != null &&
+      !sale.pending &&
+      !sale.voided &&
+      DateUtils.isSameDay(sale.date, DateTime.now());
+
+  /// Dernier état connu d’une vente affichée. Suivi par `Obx`.
+  bool isVoided(Sale sale) =>
+      sales.any((item) => item.id == sale.id && item.voided) || sale.voided;
+
+  /// Annule la vente sur le serveur. Renvoie le message d’erreur éventuel.
+  Future<String?> voidSale(Sale sale) async {
+    try {
+      await ApiClient.instance.dio.post<void>(
+        '${ApiClient.instance.merchantPath}/sales/${sale.id}/void',
+      );
+    } on DioException catch (e) {
+      // Peut-être annulée ailleurs, ou réponse perdue : on relit le serveur.
+      await Get.find<RemoteDataController>().loadFromServer();
+      return isVoided(sale) ? null : ApiClient.messageOf(e);
+    }
+    final index = sales.indexWhere((item) => item.id == sale.id);
+    if (index >= 0) sales[index] = sales[index].copyWith(voided: true);
+    await Get.find<RemoteDataController>().loadFromServer();
+    return null;
+  }
+
   Future<Sale?> completeSale(CheckoutPayment payment) async {
     final cartLines = cartController.lines;
     if (cartLines.isEmpty || cartController.discountTooHigh) return null;
@@ -92,6 +124,16 @@ class SalesController extends GetxController {
     };
     final sync = Get.find<OfflineSyncService>();
     final operationId = sync.createOperationId();
+    // Un produit ou un client de la vente est peut-être encore en file.
+    if (!ApiClient.localOnlyMode &&
+        !sync.offline.value &&
+        sync.pendingCount.value > 0) {
+      await sync.syncNow();
+    }
+    // Le serveur attend une date seule, et seulement pour un crédit.
+    final dueDate = payment.method == PaymentMethod.credit
+        ? payment.dueDate?.toIso8601String().split('T').first
+        : null;
     try {
       clientId = client == null
           ? null
@@ -109,6 +151,8 @@ class SalesController extends GetxController {
           ...?(clientId == null ? null : {'client_id': clientId}),
           'payment_method': method,
           'discount_amount': discount,
+          'due_date': ?dueDate,
+          'note': payment.note,
           'lines': [
             for (var index = 0; index < cartLines.length; index++)
               {
@@ -165,6 +209,8 @@ class SalesController extends GetxController {
             'client_id': ?clientId,
             'payment_method': method,
             'discount_amount': discount,
+            'due_date': ?dueDate,
+            'note': payment.note,
             'lines': [
               for (final line in localSale.lines)
                 {'product_id': line.productId, 'quantity': line.quantity},
@@ -183,11 +229,7 @@ class SalesController extends GetxController {
         cartController.clear();
         return localSale;
       }
-      final data = e.response?.data;
-      Get.snackbar(
-        'Vente refusée',
-        data is Map ? '${data['detail']}' : e.message ?? 'Erreur serveur.',
-      );
+      Get.snackbar('Vente refusée', ApiClient.messageOf(e));
       await Get.find<RemoteDataController>().loadFromServer();
       return null;
     }

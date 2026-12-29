@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../../core/routes/app_routes.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/mockup_widgets.dart';
 import '../controllers/auth_controller.dart';
 import '../widgets/auth_page_frame.dart';
@@ -84,6 +85,7 @@ class _AuthViewState extends State<AuthView> {
             AuthPasswordField(
               controller: _password,
               focusNode: _passwordFocus,
+              isNew: registering,
               onSubmitted: () => _submit(registering),
             ),
             if (error.isNotEmpty) ...[
@@ -101,7 +103,10 @@ class _AuthViewState extends State<AuthView> {
                 busy: busy,
               ),
             ),
-            SocialSignInButtons(enabled: !busy),
+            SocialSignInButtons(
+              enabled: !busy,
+              onToken: controller.socialSignIn,
+            ),
             if (!registering) ...[
               const SizedBox(height: 16),
               const ForgotPasswordButton(),
@@ -117,17 +122,18 @@ class _AuthViewState extends State<AuthView> {
                   child: const Text('Réessayer avec le bon mot de passe'),
                 ),
             ],
-            const SizedBox(height: 8),
-            TextButton(
-              onPressed: busy
+            const SizedBox(height: 16),
+            _SwitchModeLink(
+              question: registering
+                  ? 'Déjà inscrit ?'
+                  : 'Pas encore de compte ?',
+              action: registering ? 'Connectez-vous' : 'Inscrivez-vous',
+              onTap: busy
                   ? null
                   : () {
                       controller.errorMessage.value = '';
                       controller.isRegister.toggle();
                     },
-              child: Text(
-                registering ? 'J’ai déjà un compte' : 'Créer un compte',
-              ),
             ),
           ],
         );
@@ -149,4 +155,39 @@ class _AuthViewState extends State<AuthView> {
       fullName: _name.text,
     );
   }
+}
+
+/// « Déjà inscrit ? Connectez-vous » : bascule connexion / inscription.
+class _SwitchModeLink extends StatelessWidget {
+  const _SwitchModeLink({
+    required this.question,
+    required this.action,
+    required this.onTap,
+  });
+
+  final String question;
+  final String action;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisAlignment: MainAxisAlignment.center,
+    children: [
+      Text(
+        question,
+        style: const TextStyle(color: AppColors.text, fontSize: 13),
+      ),
+      TextButton(
+        onPressed: onTap,
+        style: TextButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          minimumSize: const Size(0, 40),
+        ),
+        child: Text(
+          action,
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+        ),
+      ),
+    ],
+  );
 }

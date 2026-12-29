@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../core/api/api_client.dart';
 import '../../../core/api/remote_data_controller.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/mockup_widgets.dart';
 import '../../auth/controllers/auth_controller.dart';
+import '../../auth/services/social_auth.dart';
+import '../../auth/widgets/auth_page_frame.dart';
+import '../../auth/widgets/social_sign_in.dart';
+import '../../shop/models/shop_application.dart';
 
 /// « Ma boutique » : nom et adresse affichés sur l’accueil et les reçus.
 Future<void> openShopDialog() =>
@@ -211,6 +216,13 @@ class _AccountFormState extends State<_AccountForm> {
     text: _remote.activeUserPhone.value,
   );
   final _current = TextEditingController();
+
+  /// Le serveur exige le mot de passe actuel pour changer de téléphone.
+  bool get _phoneChanged =>
+      !ApiClient.localOnlyMode &&
+      _remote.activeUserPhone.value.isNotEmpty &&
+      ShopRules.formatPhone(_phone.text) !=
+          ShopRules.formatPhone(_remote.activeUserPhone.value);
   final _next = TextEditingController();
   String? _error;
   bool _busy = false;
@@ -261,9 +273,14 @@ class _AccountFormState extends State<_AccountForm> {
         'Téléphone de connexion',
         _phone,
         keyboard: TextInputType.phone,
-        validator: (value) => (value?.trim().length ?? 0) < 5
-            ? 'Saisissez un téléphone valide.'
-            : null,
+        validator: (value) {
+          final phone = value?.trim() ?? '';
+          // Compte ouvert avec un e-mail : le téléphone reste facultatif.
+          if (phone.isEmpty && _remote.activeUserPhone.value.isEmpty) {
+            return null;
+          }
+          return phone.length < 5 ? 'Saisissez un téléphone valide.' : null;
+        },
       ),
       Text(
         'Changer le mot de passe (facultatif)',
@@ -273,7 +290,8 @@ class _AccountFormState extends State<_AccountForm> {
         'Mot de passe actuel',
         _current,
         obscure: true,
-        validator: (value) => _next.text.isNotEmpty && (value?.isEmpty ?? true)
+        validator: (value) =>
+            (_next.text.isNotEmpty || _phoneChanged) && (value?.isEmpty ?? true)
             ? 'Saisissez le mot de passe actuel.'
             : null,
       ),
@@ -281,10 +299,87 @@ class _AccountFormState extends State<_AccountForm> {
         'Nouveau mot de passe',
         _next,
         obscure: true,
-        validator: (value) => (value?.isNotEmpty ?? false) && value!.length < 6
-            ? '6 caractères minimum.'
-            : null,
+        validator: (value) =>
+            (value?.isNotEmpty ?? false) ? validateNewPassword(value) : null,
       ),
+      if (!ApiClient.localOnlyMode &&
+          SocialProvider.values.any(SocialAuth.instance.isAvailable))
+        const SocialLinks(),
+    ],
+  );
+}
+
+/// Rattache ou retire Google et Facebook. L’effet est immédiat.
+class SocialLinks extends StatefulWidget {
+  const SocialLinks({super.key});
+
+  @override
+  State<SocialLinks> createState() => _SocialLinksState();
+}
+
+class _SocialLinksState extends State<SocialLinks> {
+  final _auth = Get.find<AuthController>();
+  Set<String>? _linked;
+  String? _error;
+  bool _busy = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _run(() async => null);
+  }
+
+  Future<void> _run(Future<String?> Function() action) async {
+    if (!_busy) setState(() => _busy = true);
+    final error = await action();
+    final linked = await _auth.socialProviders();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _linked = linked;
+      _error =
+          error ??
+          (linked == null ? 'Lecture impossible sans Internet.' : null);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text(
+        'Connexion avec Google ou Facebook',
+        style: Theme.of(context).textTheme.titleSmall,
+      ),
+      if (_error != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(_error!, style: const TextStyle(color: AppColors.error)),
+        ),
+      if (_linked case final linked?)
+        for (final provider in SocialProvider.values)
+          if (linked.contains(provider.name))
+            Row(
+              children: [
+                Expanded(child: Text('${provider.label} · Rattaché')),
+                TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => _run(() => _auth.unlinkSocial(provider)),
+                  child: const Text('Retirer'),
+                ),
+              ],
+            )
+          else if (SocialAuth.instance.isAvailable(provider))
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: SocialButton(
+                provider: provider,
+                enabled: !_busy,
+                onToken: (token) =>
+                    _run(() => _auth.linkSocial(provider, token)),
+              ),
+            ),
     ],
   );
 }

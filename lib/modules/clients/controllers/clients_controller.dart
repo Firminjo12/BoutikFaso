@@ -279,7 +279,7 @@ class ClientsController extends GetxController {
       note: note.trim(),
       date: date,
     );
-    unawaited(_repayRemote(entry, backdated: backdated));
+    unawaited(_repayRemote(entry));
     return entry;
   }
 
@@ -319,41 +319,24 @@ class ClientsController extends GetxController {
     String notes,
   ) async {
     try {
-      final response = await ApiClient.instance.dio.post<Map<String, dynamic>>(
-        '${ApiClient.instance.merchantPath}/clients',
-        data: {
-          'full_name': name,
-          'phone': phone,
-          'address': address,
-          'notes': notes,
-        },
-      );
+      final sent = await Get.find<OfflineSyncService>().send('client.create', {
+        'full_name': name,
+        'phone': phone,
+        'address': address.isEmpty ? null : address,
+        'notes': notes.isEmpty ? null : notes,
+      });
+      final id = sent.id;
+      _serverClientIds[localId] = id;
+      _pendingClientCreates.remove(localId);
       final index = clients.indexWhere((client) => client.id == localId);
-      final serverId = response.data!['id'].toString();
-      _serverClientIds[localId] = serverId;
-      if (selectedClientId.value == localId) selectedClientId.value = serverId;
-      if (index >= 0) clients[index] = clients[index].copyWith(id: serverId);
-      await Get.find<RemoteDataController>().loadFromServer();
-      return serverId;
-    } on DioException catch (e) {
-      if (e.response == null) {
-        final id = await Get.find<OfflineSyncService>().enqueue(
-          'client.create',
-          {
-            'full_name': name,
-            'phone': phone,
-            'address': address.isEmpty ? null : address,
-            'notes': notes.isEmpty ? null : notes,
-          },
-        );
-        final index = clients.indexWhere((client) => client.id == localId);
-        _serverClientIds[localId] = id;
-        _pendingClientCreates.remove(localId);
-        if (index >= 0) clients[index] = clients[index].copyWith(id: id);
-        if (selectedClientId.value == localId) selectedClientId.value = id;
-        return id;
+      if (index >= 0) clients[index] = clients[index].copyWith(id: id);
+      if (selectedClientId.value == localId) selectedClientId.value = id;
+      if (!sent.queued) {
+        await Get.find<RemoteDataController>().loadFromServer();
       }
-      _showApiError('Client non enregistré', e);
+      return id;
+    } on SyncRefused catch (e) {
+      Get.snackbar('Client non enregistré', e.message);
       await Get.find<RemoteDataController>().loadFromServer();
       return null;
     }
@@ -409,56 +392,30 @@ class ClientsController extends GetxController {
     }
   }
 
-  Future<void> _repayRemote(
-    ClientTransaction entry, {
-    required bool backdated,
-  }) async {
-    final payload = {
-      'amount': entry.amount,
-      'payment_method': switch (entry.method) {
-        'Orange Money' => 'orange_money',
-        'Moov Money' => 'moov_money',
-        _ => 'cash',
-      },
-      'note': entry.note.isEmpty ? null : entry.note,
-    };
-    final sync = Get.find<OfflineSyncService>();
-    // Même clé que l’appel direct : si le serveur a déjà traité la requête
-    // mais que la réponse s’est perdue, la synchronisation ne doublera pas
-    // le remboursement.
-    Future<void> enqueue() => sync.enqueue(
-      'credit.repayment',
-      {'client_id': entry.clientId, ...payload},
-      operationId: entry.id,
-      occurredAt: entry.date,
-    );
-    // L’appel direct date toujours le remboursement du jour.
-    if (backdated) return enqueue();
+  Future<void> _repayRemote(ClientTransaction entry) async {
     try {
-      final deviceId = await sync.deviceId();
-      await ApiClient.instance.dio.post<void>(
-        '${ApiClient.instance.merchantPath}/clients/${entry.clientId}/repayments',
-        data: payload,
-        options: Options(
-          headers: {
-            'Idempotency-Key': sync.idempotencyKeyFor(entry.id),
-            'X-Device-ID': deviceId,
+      final sent = await Get.find<OfflineSyncService>().send(
+        'credit.repayment',
+        {
+          'client_id': await ensureRemoteClient(entry.clientId),
+          'amount': entry.amount,
+          'payment_method': switch (entry.method) {
+            'Orange Money' => 'orange_money',
+            'Moov Money' => 'moov_money',
+            _ => 'cash',
           },
-        ),
+          'note': entry.note.isEmpty ? null : entry.note,
+        },
+        operationId: entry.id,
+        occurredAt: entry.date,
       );
-      await Get.find<RemoteDataController>().loadFromServer();
-    } on DioException catch (e) {
-      if (e.response == null) return enqueue();
-      _showApiError('Remboursement non enregistré', e);
-      await Get.find<RemoteDataController>().loadFromServer();
+      if (sent.queued) return;
+    } on SyncRefused catch (e) {
+      Get.snackbar('Remboursement non enregistré', e.message);
     }
+    await Get.find<RemoteDataController>().loadFromServer();
   }
 
-  static void _showApiError(String title, DioException e) {
-    final data = e.response?.data;
-    Get.snackbar(
-      title,
-      data is Map ? '${data['detail']}' : e.message ?? 'Erreur serveur.',
-    );
-  }
+  static void _showApiError(String title, DioException e) =>
+      Get.snackbar(title, ApiClient.messageOf(e));
 }
