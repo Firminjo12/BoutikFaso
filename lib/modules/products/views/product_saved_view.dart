@@ -37,7 +37,9 @@ class _ProductSavedViewState extends State<ProductSavedView> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  '${_product.quantity} unités ajoutées au stock local.',
+                  _product.trackStock
+                      ? '${_product.quantity} unités ajoutées au stock local.'
+                      : 'Vendu sans suivi de stock.',
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
               ],
@@ -72,7 +74,7 @@ class _ProductSavedViewState extends State<ProductSavedView> {
                       Text(
                         [
                           if (_product.sku.isNotEmpty) _product.sku,
-                          '${_product.quantity} unités en stock',
+                          _stockLabel(_product),
                         ].join(' · '),
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
@@ -139,7 +141,7 @@ class ProductSavedDialog extends StatelessWidget {
             const SizedBox(height: 20),
             Text(
               [
-                '${product.quantity} unités en stock · ${formatFcfa(product.salePrice)}',
+                '${_stockLabel(product)} · ${formatFcfa(product.salePrice)}',
                 if (product.sku.isNotEmpty) 'Code produit : ${product.sku}',
               ].join('\n'),
               style: const TextStyle(
@@ -161,3 +163,7 @@ class ProductSavedDialog extends StatelessWidget {
     ),
   );
 }
+
+String _stockLabel(Product product) => product.trackStock
+    ? '${product.quantity} unités en stock'
+    : 'Sans suivi de stock';

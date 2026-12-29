@@ -59,7 +59,7 @@ class _StockMovementViewState extends State<StockMovementView> {
     final values = arguments is Map ? arguments : const <String, dynamic>{};
     _productId =
         values['productId'] as String? ??
-        _stock.productsController.products.firstOrNull?.id;
+        _stock.trackedProducts.firstOrNull?.id;
     final type = values['type'] as StockMovementType?;
     _selectDirection(isEntry: type == null || type == StockMovementType.entry);
   }
@@ -86,7 +86,7 @@ class _StockMovementViewState extends State<StockMovementView> {
           child: Obx(
             () => Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: _stock.productsController.products.isEmpty
+              children: _stock.trackedProducts.isEmpty
                   ? _emptyCatalog()
                   : _fields(),
             ),
@@ -121,7 +121,11 @@ class _StockMovementViewState extends State<StockMovementView> {
   List<Widget> _emptyCatalog() => [
     _title,
     const SizedBox(height: 16),
-    const Text('Ajoutez d’abord un produit au catalogue.'),
+    Text(
+      _stock.productsController.products.isEmpty
+          ? 'Ajoutez d’abord un produit au catalogue.'
+          : 'Aucun de vos produits n’a de stock à suivre.',
+    ),
     const SizedBox(height: 16),
     FilledButton(
       onPressed: () => Get.offNamed<void>(AppRoutes.products),
@@ -142,7 +146,7 @@ class _StockMovementViewState extends State<StockMovementView> {
           value: _product?.id,
           hint: 'Choisir un produit',
           items: [
-            for (final product in _stock.productsController.products)
+            for (final product in _stock.trackedProducts)
               DropdownMenuItem(
                 value: product.id,
                 child: Text(product.name, overflow: TextOverflow.ellipsis),

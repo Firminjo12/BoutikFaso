@@ -281,7 +281,7 @@ class _CurrentSalePanelState extends State<CurrentSalePanel> {
                   action(
                     'Augmenter la quantité',
                     Icons.add,
-                    line.quantity < line.product.quantity
+                    line.product.canSell(line.quantity + 1)
                         ? () => _cart.increase(id)
                         : null,
                   ),

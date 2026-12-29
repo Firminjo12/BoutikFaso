@@ -132,7 +132,7 @@ void main() {
       expect(await shop.submit(), isNull);
       await remote.loadFromServer();
       expect(shop.status.value, ShopStatus.pending);
-      expect(products.categories, ['Boissons', 'Hygiène', 'Vivres']);
+      expect(products.categories, isEmpty);
 
       // Catalogue ouvert avant la validation ; une réponse perdue ne crée pas
       // de doublon.
@@ -371,6 +371,49 @@ void main() {
       expect(sales.sales.where((sale) => sale.voided), hasLength(2));
       expect(clients.clients.single.outstandingBalance, 1000);
       expect(expenses.expenses.single.amount, 700);
+
+      // Un plat se vend sans quantité, en ligne puis hors ligne.
+      products.saveProduct(
+        const Product(
+          id: 'local-2',
+          name: 'Riz gras',
+          category: 'Plats',
+          purchasePrice: 600,
+          salePrice: 1000,
+          quantity: 0,
+          alertThreshold: 5,
+          trackStock: false,
+        ),
+      );
+      Product dish() =>
+          products.products.firstWhere((p) => p.name == 'Riz gras');
+      await until(
+        () => dish().id.length == 36 && !remote.loading.value,
+        'plat créé',
+      );
+      await remote.loadFromServer();
+      expect(dish().trackStock, isFalse);
+      expect(products.categories, ['Plats', 'Vivres']);
+      cart.quantities[dish().id] = 12;
+      final meals = await sales.completeSale(
+        const CheckoutPayment(method: PaymentMethod.cash),
+      );
+      expect(meals!.total, 12000);
+      network.offline = true;
+      cart.quantities[dish().id] = 5;
+      final later = await sales.completeSale(
+        const CheckoutPayment(method: PaymentMethod.cash),
+      );
+      expect(later!.pending, isTrue);
+      network.offline = false;
+      await sync.synchronize();
+      await until(() => sync.pendingCount.value == 0, 'plats envoyés');
+      await remote.loadFromServer();
+      expect(sales.sales, hasLength(7));
+      expect(
+        stock.movements.where((item) => item.productId == dish().id),
+        isEmpty,
+      );
       sync.onClose();
     },
     skip: _validate.isEmpty,

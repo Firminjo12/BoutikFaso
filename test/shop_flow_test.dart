@@ -100,13 +100,23 @@ void main() {
     expect(Get.currentRoute, AppRoutes.shopInfo);
     expect(find.text('Étape 1 sur 3'), findsOneWidget);
     await tap(tester, 'Continuer');
-    expect(find.text('3 informations à corriger'), findsOneWidget);
+    expect(find.text('4 informations à corriger'), findsOneWidget);
     expect(find.text('Saisissez le nom de votre boutique.'), findsOneWidget);
     final fields = find.byType(TextField);
+    expect(find.text('Saisissez votre type d’activité.'), findsOneWidget);
     await tester.enterText(fields.at(0), 'Boutique Wend Panga');
-    await tester.enterText(fields.at(1), '70 12');
-    await tester.enterText(fields.at(2), 'Ouagadougou');
-    await tester.enterText(fields.at(3), 'Gounghin');
+    // Un exemple proposé se choisit au toucher.
+    await tester.enterText(fields.at(1), 'rest');
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'Restaurant'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'Restaurant'), findsOneWidget);
+    expect(find.byType(ListTile), findsNothing);
+    // Mais le commerçant peut écrire autre chose.
+    await tester.enterText(fields.at(1), ' Vente  de volailles ');
+    await tester.enterText(fields.at(2), '70 12');
+    await tester.enterText(fields.at(3), 'Ouagadougou');
+    await tester.enterText(fields.at(4), 'Gounghin');
     await tester.pumpAndSettle();
     await tap(tester, 'Continuer');
     expect(find.text('1 information à corriger'), findsOneWidget);
@@ -114,7 +124,7 @@ void main() {
       find.text('Numéro incomplet : 8 chiffres attendus.'),
       findsOneWidget,
     );
-    await tester.enterText(fields.at(1), '70 12 34 56');
+    await tester.enterText(fields.at(2), '70 12 34 56');
     await tap(tester, 'Continuer');
 
     // Étape 2 : « Continuer » attend le numéro et les deux photos.
@@ -139,6 +149,7 @@ void main() {
     // Étape 3 : récapitulatif ; envoi bloqué sans attestation ni Internet.
     expect(find.text('Vérifiez avant d’envoyer'), findsOneWidget);
     expect(find.text('+226 70 12 34 56'), findsOneWidget);
+    expect(find.text('Vente de volailles'), findsOneWidget);
     expect(find.text('Gounghin, Ouagadougou'), findsOneWidget);
     expect(find.text('B12345678'), findsOneWidget);
     final send = find.widgetWithText(FilledButton, 'Envoyer pour vérification');

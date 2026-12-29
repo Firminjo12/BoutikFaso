@@ -17,10 +17,12 @@ class StockController extends GetxController {
   final movements = <StockMovement>[].obs;
   final selectedFilter = StockMovementFilter.all.obs;
 
-  int get totalUnits => productsController.products.fold(
-    0,
-    (total, product) => total + product.quantity,
-  );
+  /// Les plats et services, vendus sans quantité, n’ont pas de stock.
+  List<Product> get trackedProducts =>
+      productsController.products.where((item) => item.trackStock).toList();
+
+  int get totalUnits =>
+      trackedProducts.fold(0, (total, product) => total + product.quantity);
 
   int get entryUnits => movements
       .where((movement) => movement.type == StockMovementType.entry)

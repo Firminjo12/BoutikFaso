@@ -69,12 +69,13 @@ class _ProductDetailsViewState extends State<ProductDetailsView> {
                             ? 'Marge unitaire : ${formatNumber(margin)}'
                             : 'Par unité',
                       ),
-                      StatCard(
-                        label: 'Stock disponible',
-                        value:
-                            '${formatNumber(product.quantity)} unité${product.quantity > 1 ? 's' : ''}',
-                        note: 'Seuil d’alerte : ${product.alertThreshold}',
-                      ),
+                      if (product.trackStock)
+                        StatCard(
+                          label: 'Stock disponible',
+                          value:
+                              '${formatNumber(product.quantity)} unité${product.quantity > 1 ? 's' : ''}',
+                          note: 'Seuil d’alerte : ${product.alertThreshold}',
+                        ),
                       if (showsCost)
                         StatCard(
                           label: 'Bénéfice unitaire',
@@ -91,12 +92,14 @@ class _ProductDetailsViewState extends State<ProductDetailsView> {
             const SizedBox(height: 16),
             // Le caissier consulte seulement.
             if (ShopAccess.opens(AppRoutes.stockMovement)) ...[
-              FilledButton(
-                onPressed: () =>
-                    _recordMovement(product, StockMovementType.entry),
-                child: const Text('Ajouter du stock'),
-              ),
-              const SizedBox(height: 16),
+              if (product.trackStock) ...[
+                FilledButton(
+                  onPressed: () =>
+                      _recordMovement(product, StockMovementType.entry),
+                  child: const Text('Ajouter du stock'),
+                ),
+                const SizedBox(height: 16),
+              ],
               Row(
                 children: [
                   Expanded(
@@ -105,25 +108,27 @@ class _ProductDetailsViewState extends State<ProductDetailsView> {
                       child: const Text('Modifier'),
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () =>
-                          _recordMovement(product, StockMovementType.exit),
-                      child: const Text('Retirer du stock', maxLines: 1),
+                  if (product.trackStock) ...[
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () =>
+                            _recordMovement(product, StockMovementType.exit),
+                        child: const Text('Retirer du stock', maxLines: 1),
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
-              const SizedBox(height: 16),
-              Text(
-                'Historique des mouvements',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 16),
-              if (movements.isEmpty)
-                const Text('Aucun mouvement enregistré pour ce produit.')
-              else
+              if (product.trackStock || movements.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Text(
+                  'Historique des mouvements',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 16),
+                if (movements.isEmpty)
+                  const Text('Aucun mouvement enregistré pour ce produit.'),
                 for (final movement in movements.take(8))
                   InfoTile(
                     icon: Icons.inventory_2_outlined,
@@ -131,6 +136,7 @@ class _ProductDetailsViewState extends State<ProductDetailsView> {
                     subtitle: movement.summary,
                     trailing: movement.signedQuantity,
                   ),
+              ],
             ],
           ],
         );
@@ -198,7 +204,7 @@ class _ProductHeader extends StatelessWidget {
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
-            _StockBadge(status: product.stockStatus),
+            _StockBadge(product: product),
           ],
         ),
       ),
@@ -207,15 +213,15 @@ class _ProductHeader extends StatelessWidget {
 }
 
 class _StockBadge extends StatelessWidget {
-  const _StockBadge({required this.status});
+  const _StockBadge({required this.product});
 
-  final ProductStockStatus status;
+  final Product product;
 
   @override
   Widget build(BuildContext context) {
-    final (label, background, foreground) = switch (status) {
+    final (label, background, foreground) = switch (product.stockStatus) {
       ProductStockStatus.available => (
-        'En stock',
+        product.trackStock ? 'En stock' : 'Sans suivi de stock',
         AppColors.surfaceTint,
         AppColors.primary,
       ),

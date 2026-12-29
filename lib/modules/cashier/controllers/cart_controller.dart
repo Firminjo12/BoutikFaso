@@ -61,7 +61,7 @@ class CartController extends GetxController {
 
   /// Produits vendables, sans filtre de catégorie (caisse hors ligne).
   List<Product> get availableProducts =>
-      _searchResults.where((product) => product.quantity > 0).toList();
+      _searchResults.where((product) => product.canSell(1)).toList();
 
   List<CartLine> get lines {
     final result = <CartLine>[];
@@ -82,7 +82,7 @@ class CartController extends GetxController {
 
   bool addProduct(Product product) {
     final current = quantities[product.id] ?? 0;
-    if (current >= product.quantity) return false;
+    if (!product.canSell(current + 1)) return false;
     quantities[product.id] = current + 1;
     return true;
   }
@@ -93,7 +93,7 @@ class CartController extends GetxController {
     );
     if (product == null) return false;
     final current = quantities[productId] ?? 0;
-    if (current >= product.quantity) return false;
+    if (!product.canSell(current + 1)) return false;
     quantities[productId] = current + 1;
     return true;
   }
@@ -118,9 +118,9 @@ class CartController extends GetxController {
     final byId = {for (final product in products) product.id: product};
     for (final productId in quantities.keys.toList()) {
       final product = byId[productId];
-      if (product == null || product.quantity == 0) {
+      if (product == null || !product.canSell(1)) {
         quantities.remove(productId);
-      } else if (quantities[productId]! > product.quantity) {
+      } else if (!product.canSell(quantities[productId]!)) {
         quantities[productId] = product.quantity;
       }
     }

@@ -41,6 +41,8 @@ class SalesController extends GetxController {
   /// Répercute une vente locale sur le stock, les ventes et le client.
   void applyLocalSale(String operationId, Sale sale) {
     for (final line in sale.lines) {
+      final product = productsController.productById(line.productId);
+      if (product != null && !product.trackStock) continue;
       productsController.adjustProductStock(line.productId, -line.quantity);
       stockController.movements.insert(
         0,
@@ -111,7 +113,7 @@ class SalesController extends GetxController {
       final product = productsController.products.firstWhereOrNull(
         (item) => item.id == line.product.id,
       );
-      if (product == null || line.quantity > product.quantity) return null;
+      if (product == null || !product.canSell(line.quantity)) return null;
     }
 
     String? clientId;

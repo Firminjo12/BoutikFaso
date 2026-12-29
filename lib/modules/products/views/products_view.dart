@@ -102,7 +102,7 @@ class ProductsView extends GetView<ProductsController> {
   Widget _desktop(BuildContext context) {
     final products = controller.products;
     final (:low, :out) = _alerts(products);
-    final units = products.fold<int>(0, (sum, item) => sum + item.quantity);
+    final units = products.fold<int>(0, (sum, item) => sum + item.stockUnits);
     final stats = [
       (
         'Produits référencés',
@@ -249,7 +249,7 @@ class ProductsView extends GetView<ProductsController> {
     final rows = [
       'Produit;SKU;Catégorie;${_edits ? 'Prix d’achat;' : ''}Prix de vente;Quantité;État',
       for (final item in controller.filteredProducts)
-        '${item.name};${item.sku};${item.category};${_edits ? '${item.purchasePrice};' : ''}${item.salePrice};${item.quantity};${_status(item.stockStatus).$1}',
+        '${item.name};${item.sku};${item.category};${_edits ? '${item.purchasePrice};' : ''}${item.salePrice};${item.trackStock ? item.quantity : ''};${_status(item).$1}',
     ];
     await Clipboard.setData(ClipboardData(text: rows.join('\n')));
     Get.snackbar(
@@ -262,7 +262,7 @@ class ProductsView extends GetView<ProductsController> {
       Get.toNamed<void>(AppRoutes.productDetails, arguments: product);
 
   Future<void> _deleteProduct(Product product) async {
-    if (product.quantity > 0) {
+    if (product.stockUnits > 0) {
       await Get.dialog<void>(
         AlertDialog(
           title: const Text('Stock restant'),
@@ -333,8 +333,11 @@ bool get _edits => ShopAccess.opens(AppRoutes.productForm);
       .length,
 );
 
-(String, Color) _status(ProductStockStatus status) => switch (status) {
-  ProductStockStatus.available => ('En stock', AppColors.text),
+(String, Color) _status(Product product) => switch (product.stockStatus) {
+  ProductStockStatus.available => (
+    product.trackStock ? 'En stock' : 'Sans suivi',
+    AppColors.text,
+  ),
   ProductStockStatus.low => ('Stock faible', AppColors.warningText),
   ProductStockStatus.outOfStock => ('Rupture', AppColors.error),
 };
@@ -417,7 +420,9 @@ class _ProductTile extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '${formatNumber(product.quantity)} en stock',
+                    product.trackStock
+                        ? '${formatNumber(product.quantity)} en stock'
+                        : 'Sans suivi de stock',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
@@ -463,14 +468,14 @@ class _ProductTable extends StatelessWidget {
       ('Actions', 216),
     ],
     cells: (product) {
-      final (status, statusColor) = _status(product.stockStatus);
+      final (status, statusColor) = _status(product);
       return [
         TableText(product.name, weight: FontWeight.w600),
         TableText(product.sku.isEmpty ? '—' : product.sku),
         TableText(product.category),
         if (onDelete != null) TableText(formatFcfa(product.purchasePrice)),
         TableText(formatFcfa(product.salePrice)),
-        TableText(formatNumber(product.quantity)),
+        TableText(product.trackStock ? formatNumber(product.quantity) : '—'),
         TableText(status, color: statusColor),
         Row(
           children: [

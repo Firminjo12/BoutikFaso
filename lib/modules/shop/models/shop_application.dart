@@ -18,7 +18,7 @@ enum ShopStatus {
       ShopStatus.values.where((status) => status.name == value).firstOrNull;
 }
 
-/// Types d’activité proposés à l’étape 1.
+/// Exemples proposés à l’étape 1 : le commerçant peut écrire autre chose.
 const shopActivities = [
   'Boutique de quartier',
   'Alimentation générale',
@@ -26,7 +26,13 @@ const shopActivities = [
   'Habillement et chaussures',
   'Cosmétiques et beauté',
   'Téléphonie et accessoires',
-  'Autre commerce',
+  'Restaurant',
+  'Boulangerie et pâtisserie',
+  'Couture',
+  'Salon de coiffure',
+  'Pharmacie',
+  'Librairie et papeterie',
+  'Pièces détachées',
 ];
 
 /// Dossier de création de boutique : informations de l’étape 1, CNIB de
@@ -120,6 +126,33 @@ class ShopApplication {
 
 /// Contrôles de l’étape 1 et de l’étape 2.
 abstract final class ShopRules {
+  /// Longueur acceptée par le serveur.
+  static const activityMaxLength = 80;
+
+  static String _plain(String value) {
+    const accents = 'àâäéèêëîïôöùûüç';
+    const letters = 'aaaeeeeiioouuuc';
+    final text = value.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    return text.split('').map((letter) {
+      final index = accents.indexOf(letter);
+      return index < 0 ? letter : letters[index];
+    }).join();
+  }
+
+  /// Exemples contenant le texte saisi, sans tenir compte des accents.
+  static Iterable<String> activitySuggestions(String value) {
+    final query = _plain(value);
+    return shopActivities.where(
+      (item) => _plain(item).contains(query) && item != value,
+    );
+  }
+
+  /// « restaurant » devient « Restaurant » ; un autre texte est gardé.
+  static String cleanActivity(String value) => shopActivities.firstWhere(
+    (item) => _plain(item) == _plain(value),
+    orElse: () => value.trim().replaceAll(RegExp(r'\s+'), ' '),
+  );
+
   /// Les 8 chiffres d’un numéro burkinabè, sans l’indicatif +226.
   static String localDigits(String phone) {
     var digits = phone.replaceAll(RegExp(r'\D'), '');

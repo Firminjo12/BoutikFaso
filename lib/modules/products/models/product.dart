@@ -11,6 +11,7 @@ class Product {
     required this.salePrice,
     required this.quantity,
     required this.alertThreshold,
+    this.trackStock = true,
     this.sku = '',
     this.description = '',
     this.imagePath,
@@ -25,13 +26,23 @@ class Product {
   final int salePrice;
   final int quantity;
   final int alertThreshold;
+
+  /// Faux pour un plat ou un service : vendu sans quantité ni alerte.
+  final bool trackStock;
   final String sku;
   final String description;
   final String? imagePath;
   final Uint8List? imageBytes;
   final String? imageFilename;
 
+  /// Unités comptées dans le stock.
+  int get stockUnits => trackStock ? quantity : 0;
+
+  /// Vrai si [units] unités peuvent être vendues.
+  bool canSell(int units) => !trackStock || units <= quantity;
+
   ProductStockStatus get stockStatus {
+    if (!trackStock) return ProductStockStatus.available;
     if (quantity == 0) return ProductStockStatus.outOfStock;
     if (quantity <= alertThreshold) return ProductStockStatus.low;
     return ProductStockStatus.available;
@@ -45,6 +56,7 @@ class Product {
     int? salePrice,
     int? quantity,
     int? alertThreshold,
+    bool? trackStock,
     String? sku,
     String? description,
     String? imagePath,
@@ -59,6 +71,7 @@ class Product {
     salePrice: salePrice ?? this.salePrice,
     quantity: quantity ?? this.quantity,
     alertThreshold: alertThreshold ?? this.alertThreshold,
+    trackStock: trackStock ?? this.trackStock,
     sku: sku ?? this.sku,
     description: description ?? this.description,
     imagePath: clearImage ? null : imagePath ?? this.imagePath,

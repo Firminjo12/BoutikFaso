@@ -210,7 +210,7 @@ class StockView extends GetView<StockController> {
   Widget _unitsCard({bool desktop = false}) => _card(
     'Unités en stock',
     formatNumber(controller.totalUnits),
-    formatCount(controller.productsController.products.length, 'référence'),
+    formatCount(controller.trackedProducts.length, 'référence'),
     desktop,
   );
 

@@ -443,6 +443,7 @@ class RemoteDataController extends GetxService {
               salePrice: _int(payload['sale_price']),
               quantity: _int(payload['initial_quantity']),
               alertThreshold: _int(payload['stock_alert_threshold']),
+              trackStock: payload['track_stock'] != false,
               sku: payload['sku']?.toString() ?? '',
               description: payload['description']?.toString() ?? '',
             ),
@@ -466,6 +467,7 @@ class RemoteDataController extends GetxService {
               purchasePrice: _int(payload['purchase_price']),
               salePrice: _int(payload['sale_price']),
               alertThreshold: _int(payload['stock_alert_threshold']),
+              trackStock: payload['track_stock'] as bool?,
             );
           }
         case 'client.create':
@@ -674,6 +676,8 @@ class RemoteDataController extends GetxService {
     salePrice: _int(row['sale_price']),
     quantity: _int(row['quantity']),
     alertThreshold: _int(row['stock_alert_threshold']),
+    // Absent des données gardées par une ancienne version.
+    trackStock: row['track_stock'] != false,
     sku: (row['sku'] ?? '').toString(),
     description: (row['description'] ?? '').toString(),
     imagePath: row['image']?['url']?.toString(),

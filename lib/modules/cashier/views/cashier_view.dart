@@ -354,7 +354,7 @@ class _ProductCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final unavailable = product.quantity == 0;
+    final unavailable = !product.canSell(1);
     return Opacity(
       opacity: unavailable ? 0.5 : 1,
       child: Card(
@@ -394,7 +394,9 @@ class _ProductCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  unavailable
+                  !product.trackStock
+                      ? 'Disponible'
+                      : unavailable
                       ? 'Rupture'
                       : '${formatNumber(product.quantity)} en stock',
                   style: Theme.of(context).textTheme.bodySmall,

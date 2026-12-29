@@ -1,6 +1,5 @@
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 
 import '../../../core/routes/app_routes.dart';
@@ -29,9 +28,8 @@ class _ShopInfoViewState extends State<ShopInfoView> {
   late final _city = TextEditingController(text: _draft.city);
   late final _district = TextEditingController(text: _draft.district);
   late final _landmark = TextEditingController(text: _draft.landmark);
-  late String _activity = shopActivities.contains(_draft.activity)
-      ? _draft.activity
-      : shopActivities.first;
+  late final _activity = TextEditingController(text: _draft.activity);
+  final _activityFocus = FocusNode();
   late Uint8List? _storefront = _draft.storefront;
 
   /// Erreurs affichées après un premier « Continuer ».
@@ -40,14 +38,26 @@ class _ShopInfoViewState extends State<ShopInfoView> {
 
   @override
   void dispose() {
-    for (final controller in [_name, _phone, _city, _district, _landmark]) {
+    for (final controller in [
+      _name,
+      _activity,
+      _phone,
+      _city,
+      _district,
+      _landmark,
+    ]) {
       controller.dispose();
     }
+    _activityFocus.dispose();
     super.dispose();
   }
 
   Map<String, String> _check() => {
     'name': ?ShopRules.name(_name.text),
+    'activity': ?ShopRules.required(
+      _activity.text,
+      'Saisissez votre type d’activité.',
+    ),
     'phone': ?ShopRules.phone(_phone.text),
     'city': ?ShopRules.required(_city.text, 'Saisissez la ville.'),
     'district': ?ShopRules.required(_district.text, 'Saisissez le quartier.'),
@@ -60,7 +70,7 @@ class _ShopInfoViewState extends State<ShopInfoView> {
     setState(() => _saving = true);
     await _shop.saveShopInfo(
       name: _name.text,
-      activity: _activity,
+      activity: ShopRules.cleanActivity(_activity.text),
       phone: _phone.text,
       city: _city.text,
       district: _district.text,
@@ -115,18 +125,7 @@ class _ShopInfoViewState extends State<ShopInfoView> {
         'name',
         hint: 'Ex. Boutique Wend Panga',
       ),
-      LabeledField(
-        label: 'Type d’activité *',
-        child: AppDropdown<String>(
-          value: _activity,
-          items: [
-            for (final activity in shopActivities)
-              DropdownMenuItem(value: activity, child: Text(activity)),
-          ],
-          onChanged: (value) => setState(() => _activity = value ?? _activity),
-        ),
-      ),
-      const SizedBox(height: 16),
+      _activityField(),
       _field(
         'Téléphone de la boutique *',
         _phone,
@@ -168,18 +167,79 @@ class _ShopInfoViewState extends State<ShopInfoView> {
               ? TextCapitalization.none
               : TextCapitalization.sentences,
           onChanged: (_) => _recheck(),
-          decoration: InputDecoration(
-            hintText: hint,
-            errorText: error,
-            errorMaxLines: 2,
-            errorStyle: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12),
-            errorBorder: _errorBorder,
-            focusedErrorBorder: _errorBorder,
-          ),
+          decoration: _decoration(hint, error),
         ),
       ),
     );
   }
+
+  static InputDecoration _decoration(String hint, String? error) =>
+      InputDecoration(
+        hintText: hint,
+        errorText: error,
+        errorMaxLines: 2,
+        errorStyle: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12),
+        errorBorder: _errorBorder,
+        focusedErrorBorder: _errorBorder,
+      );
+
+  /// Saisie libre, avec des exemples pour écrire les activités pareil.
+  Widget _activityField() => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: LabeledField(
+      label: 'Type d’activité *',
+      child: LayoutBuilder(
+        builder: (context, constraints) => RawAutocomplete<String>(
+          textEditingController: _activity,
+          focusNode: _activityFocus,
+          optionsBuilder: (value) => ShopRules.activitySuggestions(value.text),
+          onSelected: (_) {
+            _activityFocus.unfocus();
+            _recheck();
+          },
+          fieldViewBuilder: (context, controller, focusNode, _) => TextField(
+            controller: controller,
+            focusNode: focusNode,
+            textCapitalization: TextCapitalization.sentences,
+            inputFormatters: [
+              LengthLimitingTextInputFormatter(ShopRules.activityMaxLength),
+            ],
+            onChanged: (_) => _recheck(),
+            decoration: _decoration(
+              'Ex. Restaurant, quincaillerie, couture',
+              _errors['activity'],
+            ),
+          ),
+          optionsViewBuilder: (context, onSelected, options) => Align(
+            alignment: Alignment.topLeft,
+            child: Material(
+              elevation: 4,
+              borderRadius: BorderRadius.circular(12),
+              clipBehavior: Clip.antiAlias,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: 220,
+                  maxWidth: constraints.maxWidth,
+                ),
+                child: ListView(
+                  padding: EdgeInsets.zero,
+                  shrinkWrap: true,
+                  children: [
+                    for (final option in options)
+                      ListTile(
+                        dense: true,
+                        title: Text(option),
+                        onTap: () => onSelected(option),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 
   static final _errorBorder = OutlineInputBorder(
     borderRadius: BorderRadius.circular(12),

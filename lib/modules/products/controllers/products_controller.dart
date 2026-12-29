@@ -14,7 +14,8 @@ import '../services/product_image_store.dart';
 enum ProductStatusFilter { all, available, low, outOfStock }
 
 class ProductsController extends GetxController {
-  final categories = <String>['Vivres', 'Hygiène', 'Boissons'].obs;
+  /// Vide au départ : chaque commerçant crée ses catégories.
+  final categories = <String>[].obs;
   final searchQuery = ''.obs;
   final selectedCategory = 'Toutes les catégories'.obs;
   final selectedStatus = ProductStatusFilter.all.obs;
@@ -113,7 +114,8 @@ class ProductsController extends GetxController {
           'purchase_price': product.purchasePrice,
           'sale_price': product.salePrice,
           'stock_alert_threshold': product.alertThreshold,
-          'initial_quantity': product.quantity,
+          'track_stock': product.trackStock,
+          'initial_quantity': product.stockUnits,
         });
         final id = sent.id;
         _serverProductIds[product.id] = id;
@@ -143,6 +145,7 @@ class ProductsController extends GetxController {
             'purchase_price': product.purchasePrice,
             'sale_price': product.salePrice,
             'stock_alert_threshold': product.alertThreshold,
+            'track_stock': product.trackStock,
           },
         );
         final delta = product.quantity - previous.quantity;
@@ -184,6 +187,7 @@ class ProductsController extends GetxController {
             'purchase_price': product.purchasePrice,
             'sale_price': product.salePrice,
             'stock_alert_threshold': product.alertThreshold,
+            'track_stock': product.trackStock,
           });
           final delta = product.quantity - previous.quantity;
           if (delta != 0) {
@@ -384,7 +388,7 @@ class ProductsController extends GetxController {
 
   bool deleteProduct(String id) {
     final product = products.firstWhereOrNull((item) => item.id == id);
-    if (product == null || product.quantity > 0) return false;
+    if (product == null || product.stockUnits > 0) return false;
     products.remove(product);
     unawaited(_archiveProduct(id));
     return true;
@@ -416,6 +420,7 @@ class ProductsController extends GetxController {
     final index = products.indexWhere((product) => product.id == id);
     if (index == -1) return false;
     final product = products[index];
+    if (!product.trackStock) return false;
     final updatedQuantity = product.quantity + quantityDelta;
     if (updatedQuantity < 0) return false;
     products[index] = product.copyWith(quantity: updatedQuantity);
@@ -495,7 +500,7 @@ class ProductsController extends GetxController {
       });
     }
 
-    // Les catégories par défaut n’ont pas d’identifiant en mode local.
+    // Une catégorie locale peut ne pas encore avoir d’identifiant.
     if (id == null && ApiClient.localOnlyMode) return enqueueRename();
     try {
       if (id == null) throw StateError('Catégorie introuvable sur le serveur.');
@@ -516,8 +521,7 @@ class ProductsController extends GetxController {
   }
 
   bool deleteCategory(String name) {
-    if (categories.length <= 1 ||
-        products.any((product) => product.category == name)) {
+    if (products.any((product) => product.category == name)) {
       return false;
     }
     final removed = categories.remove(name);
@@ -539,7 +543,7 @@ class ProductsController extends GetxController {
       });
     }
 
-    // Les catégories par défaut n’ont pas d’identifiant en mode local.
+    // Une catégorie locale peut ne pas encore avoir d’identifiant.
     if (id == null && ApiClient.localOnlyMode) return enqueueDelete();
     try {
       if (id == null) throw StateError('Catégorie introuvable sur le serveur.');

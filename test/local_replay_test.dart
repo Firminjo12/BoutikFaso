@@ -165,7 +165,9 @@ void main() {
           date: DateTime.now(),
         );
         await settle();
-        products.addCategory('Jouets');
+        for (final name in ['Hygiène', 'Boissons', 'Jouets']) {
+          expect(products.addCategory(name), isTrue);
+        }
         await settle();
 
         expect(products.deleteProduct(products.products.single.id), isTrue);
@@ -200,6 +202,9 @@ void main() {
             imageFilename: 'riz.png',
           ),
         );
+        await settle();
+        products.addCategory('Hygiène');
+        products.addCategory('Boissons');
         await settle();
         expect(products.renameCategory('Vivres', 'Alimentation'), isTrue);
         expect(products.renameCategory('Hygiène', 'Soins'), isTrue);

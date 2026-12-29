@@ -136,6 +136,7 @@ class _ProductFormState extends State<_ProductForm> {
   final _quantityController = TextEditingController();
   final _thresholdController = TextEditingController();
   String? _category;
+  bool _trackStock = true;
   int _categoryFieldVersion = 0;
   String? _imagePath;
   Uint8List? _imageBytes;
@@ -155,6 +156,7 @@ class _ProductFormState extends State<_ProductForm> {
     _quantityController.text = formatNumber(product.quantity);
     _thresholdController.text = formatNumber(product.alertThreshold);
     _category = product.category;
+    _trackStock = product.trackStock;
     _imagePath = product.imagePath;
     _imageBytes = product.imageBytes;
     _imageFilename = product.imageFilename;
@@ -198,15 +200,19 @@ class _ProductFormState extends State<_ProductForm> {
             _numberField('Prix de vente (FCFA)', _saleController, '0'),
           ),
           gap,
-          _pair(
-            _numberField(
-              isEditing ? 'Quantité en stock' : 'Quantité initiale',
-              _quantityController,
-              '0',
-            ),
-            _numberField('Seuil d’alerte', _thresholdController, '5'),
-          ),
+          _trackStockSwitch(),
           gap,
+          if (_trackStock) ...[
+            _pair(
+              _numberField(
+                isEditing ? 'Quantité en stock' : 'Quantité initiale',
+                _quantityController,
+                '0',
+              ),
+              _numberField('Seuil d’alerte', _thresholdController, '5'),
+            ),
+            gap,
+          ],
           _field(
             label: 'Code produit',
             hint: 'Ex. : RIZ-005',
@@ -233,6 +239,20 @@ class _ProductFormState extends State<_ProductForm> {
     );
   }
 
+  Widget _trackStockSwitch() => SwitchListTile(
+    contentPadding: EdgeInsets.zero,
+    value: _trackStock,
+    onChanged: (value) => setState(() => _trackStock = value),
+    title: Text(
+      'Suivre le stock',
+      style: Theme.of(context).textTheme.titleSmall,
+    ),
+    subtitle: Text(
+      'Désactivez pour un plat ou un service, vendu sans quantité.',
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  );
+
   Widget _pair(Widget first, Widget second) => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
@@ -251,7 +271,9 @@ class _ProductFormState extends State<_ProductForm> {
     return AppDropdown<String>(
       key: ValueKey(_categoryFieldVersion),
       value: current,
-      hint: 'Choisir une catégorie',
+      hint: categories.isEmpty
+          ? 'Créez votre première catégorie'
+          : 'Choisir une catégorie',
       items: [
         for (final category in categories)
           DropdownMenuItem(value: category, child: Text(category)),
@@ -271,7 +293,9 @@ class _ProductFormState extends State<_ProductForm> {
         }
       },
       validator: (value) => value == null || value == _newCategory
-          ? 'Choisissez une catégorie'
+          ? categories.isEmpty
+                ? 'Créez d’abord une catégorie'
+                : 'Choisissez une catégorie'
           : null,
     );
   });
@@ -286,7 +310,7 @@ class _ProductFormState extends State<_ProductForm> {
           autofocus: true,
           decoration: const InputDecoration(
             labelText: 'Nom de la catégorie',
-            hintText: 'ex. Épicerie',
+            hintText: 'Ex. : Boissons, Plats, Outils',
           ),
         ),
         actions: [
@@ -308,7 +332,11 @@ class _ProductFormState extends State<_ProductForm> {
     );
     if (newCategory != null && newCategory.isNotEmpty) {
       _productsController.addCategory(newCategory);
-      _category = newCategory;
+      // « plats » choisit la catégorie « Plats » si elle existe déjà.
+      _category = _productsController.categories.firstWhere(
+        (item) => item.toLowerCase() == newCategory.toLowerCase(),
+        orElse: () => newCategory,
+      );
     }
     // Reconstruit la liste même après annulation, pour quitter l’entrée
     // « Nouvelle catégorie ».
@@ -438,8 +466,12 @@ class _ProductFormState extends State<_ProductForm> {
       sku: _skuController.text.trim(),
       purchasePrice: _number(_purchaseController, 0),
       salePrice: _number(_saleController, 0),
-      quantity: _number(_quantityController, 0),
+      // Le stock déjà compté reste en mémoire si le suivi est coupé.
+      quantity: _trackStock
+          ? _number(_quantityController, 0)
+          : previous?.quantity ?? 0,
       alertThreshold: _number(_thresholdController, 5),
+      trackStock: _trackStock,
       description: previous?.description ?? '',
       imagePath: _imagePath,
       imageBytes: _imageBytes,

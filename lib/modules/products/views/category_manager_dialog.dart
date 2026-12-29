@@ -74,46 +74,57 @@ class _CategoryManagerDialogState extends State<CategoryManagerDialog> {
               const SizedBox(height: 16),
               Flexible(
                 child: Obx(
-                  () => ListView.separated(
-                    shrinkWrap: true,
-                    itemCount: _productsController.categories.length,
-                    separatorBuilder: (context, index) =>
-                        const Divider(height: 1),
-                    itemBuilder: (context, index) {
-                      final category = _productsController.categories[index];
-                      final productCount = _productsController.products
-                          .where((product) => product.category == category)
-                          .length;
-                      return ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(
-                          Icons.folder_outlined,
-                          color: AppColors.primary,
-                        ),
-                        title: Text(category),
-                        subtitle: Text('$productCount produit(s)'),
-                        trailing: Wrap(
-                          spacing: 0,
-                          children: [
-                            IconButton(
-                              tooltip: 'Renommer',
-                              onPressed: () => _renameCategory(category),
-                              icon: const Icon(Icons.edit_outlined, size: 19),
-                            ),
-                            IconButton(
-                              tooltip: 'Supprimer',
-                              onPressed: () => _deleteCategory(category),
-                              icon: const Icon(
-                                Icons.delete_outline,
-                                size: 19,
-                                color: AppColors.error,
+                  () => _productsController.categories.isEmpty
+                      ? const Text(
+                          'Créez votre première catégorie, par exemple '
+                          '« Boissons », « Plats » ou « Outils ».',
+                        )
+                      : ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: _productsController.categories.length,
+                          separatorBuilder: (context, index) =>
+                              const Divider(height: 1),
+                          itemBuilder: (context, index) {
+                            final category =
+                                _productsController.categories[index];
+                            final productCount = _productsController.products
+                                .where(
+                                  (product) => product.category == category,
+                                )
+                                .length;
+                            return ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(
+                                Icons.folder_outlined,
+                                color: AppColors.primary,
                               ),
-                            ),
-                          ],
+                              title: Text(category),
+                              subtitle: Text('$productCount produit(s)'),
+                              trailing: Wrap(
+                                spacing: 0,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'Renommer',
+                                    onPressed: () => _renameCategory(category),
+                                    icon: const Icon(
+                                      Icons.edit_outlined,
+                                      size: 19,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Supprimer',
+                                    onPressed: () => _deleteCategory(category),
+                                    icon: const Icon(
+                                      Icons.delete_outline,
+                                      size: 19,
+                                      color: AppColors.error,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
                         ),
-                      );
-                    },
-                  ),
                 ),
               ),
             ],
@@ -168,10 +179,6 @@ class _CategoryManagerDialogState extends State<CategoryManagerDialog> {
   }
 
   Future<void> _deleteCategory(String category) async {
-    if (_productsController.categories.length <= 1) {
-      Get.snackbar('Suppression impossible', 'Gardez au moins une catégorie.');
-      return;
-    }
     final inUse = _productsController.products.any(
       (product) => product.category == category,
     );

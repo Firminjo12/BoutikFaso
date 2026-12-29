@@ -188,7 +188,7 @@ class _CartLineCard extends StatelessWidget {
                 _action(
                   '+',
                   'Augmenter la quantité',
-                  line.quantity < line.product.quantity
+                  line.product.canSell(line.quantity + 1)
                       ? () => controller.increase(id)
                       : null,
                 ),
