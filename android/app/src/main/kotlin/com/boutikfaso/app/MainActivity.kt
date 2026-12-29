@@ -1,4 +1,4 @@
-package com.example.boutik_faso
+package com.boutikfaso.app
 
 import io.flutter.embedding.android.FlutterActivity
 

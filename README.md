@@ -89,7 +89,7 @@ Pour un vrai téléphone, lancer le serveur avec `python manage.py runserver 0.0
 
 Les identifiants publics de Google et Facebook sont dans l’application. `.env` (copié de `.env.example`) sert à les remplacer et à donner le jeton client Facebook, nécessaire sur Android ; `./dev.sh` le lit tout seul. Ne jamais y mettre la clé secrète de Facebook.
 
-**Google, Android** : dans la console Firebase, ajouter une application Android avec le paquet `com.example.boutik_faso` et l’empreinte SHA-1 de la clé de signature :
+**Google, Android** : dans la console Firebase, ajouter une application Android avec le paquet `com.boutikfaso.app` et l’empreinte SHA-1 de la clé de signature :
 
 ```sh
 keytool -J-Duser.language=en -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey
@@ -99,7 +99,7 @@ La clé de publication, puis celle de Google Play, ont chacune leur empreinte à
 
 **Google, web** : l’adresse du site doit figurer dans les « Origines JavaScript autorisées » de l’ID client Web (console Google Cloud, Identifiants). En développement, l’adresse est toujours `http://localhost:5000` (`web_dev_config.yaml`), déjà acceptée.
 
-**Facebook, Android** : ajouter la plateforme Android (paquet `com.example.boutik_faso`, activité `com.example.boutik_faso.MainActivity`) avec l’empreinte de clé ci-dessous, et copier le jeton client (Paramètres avancés) dans `FACEBOOK_CLIENT_TOKEN`.
+**Facebook, Android** : ajouter la plateforme Android (paquet `com.boutikfaso.app`, activité `com.boutikfaso.app.MainActivity`) avec l’empreinte de clé ci-dessous, et copier le jeton client (Paramètres avancés) dans `FACEBOOK_CLIENT_TOKEN`.
 
 ```sh
 keytool -exportcert -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | openssl sha1 -binary | base64
